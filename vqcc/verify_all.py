@@ -68,7 +68,11 @@ def main():
     ap.add_argument('--workers', type=int)
     ap.add_argument('--out', type=Path)
     a = ap.parse_args()
-    res = verify_all(a.submission, a.verifiers, a.tasks.split(','), shots_per_x=a.shots_per_x,
+    tasks = [t.strip() for t in a.tasks.split(',') if t.strip()]
+    bad = set(tasks) - set(REFERENCE)
+    if bad or not tasks:
+        ap.error(f'--tasks must name some of {sorted(REFERENCE)}, got {a.tasks!r}')
+    res = verify_all(a.submission, a.verifiers, tasks, shots_per_x=a.shots_per_x,
                      dqi_shots=a.dqi_shots, salt=a.salt, workers=a.workers)
     summary = summarize(res)
     if a.out:
