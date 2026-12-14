@@ -1,0 +1,6 @@
+data/
+public/
+notes/
+*.zip
+__pycache__/
+*.json
