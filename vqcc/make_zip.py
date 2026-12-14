@@ -8,7 +8,7 @@ from pathlib import Path
 def check_layout(sub: Path) -> list[Path]:
     files = []
     for stem in ('invsqrt', 'dqi'):
-        found = [sub / f'{stem}.{e}' for e in ('kmb', 'kmx') if (sub / f'{stem}.{e}').exists()]
+        found = [sub / f'{stem}.{e}' for e in ('kmb', 'kmx') if (sub / f'{stem}.{e}').is_file()]
         if len(found) != 1:
             raise ValueError(f'need exactly one {stem}.kmb/.kmx, found {found}')
         files += found
@@ -18,7 +18,7 @@ def check_layout(sub: Path) -> list[Path]:
     idx = [int(p.stem.split('_')[-1]) for p in angles]
     if idx != list(range(len(idx))) or not idx:
         raise ValueError(f'angle_k_* must be numbered 0..n-1 without gaps, got {idx}')
-    if not (d / 'submission.npz').exists():
+    if not (d / 'submission.npz').is_file():
         raise ValueError('dfthcsos/submission.npz missing')
     return files + angles + [d / 'submission.npz']
 
