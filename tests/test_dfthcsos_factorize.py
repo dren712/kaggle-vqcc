@@ -23,6 +23,28 @@ from vqcc.dfthcsos_factorize import (
 
 
 class FactorizationTests(unittest.TestCase):
+    def test_lcu_gauge_reduces_norm_without_changing_hamiltonian(self):
+        from vqcc.dfthcsos_gauge import minimize_lcu_gauge
+
+        rng = np.random.default_rng(17)
+        u = rng.normal(size=(2, 5, 3))
+        u /= np.linalg.norm(u, axis=-1, keepdims=True)
+        w = rng.normal(size=(2, 5, 3))
+        end = rng.normal(size=(2, 3))
+        rotated_w, rotated_end = minimize_lcu_gauge(w, end, 4)
+
+        def invariants(weights, end_weights):
+            x = (weights.swapaxes(-1, -2) @ dictionary(u)).reshape(-1, 6)
+            offsets = (end_weights - weights.sum(axis=1)).ravel()
+            return x.T @ x, offsets @ x, offsets @ offsets
+
+        def lcu(weights, end_weights):
+            return np.sum((np.abs(weights).sum(axis=1) + np.abs(end_weights))**2)
+
+        for actual, expected in zip(invariants(rotated_w, rotated_end), invariants(w, end)):
+            np.testing.assert_allclose(actual, expected, atol=1e-12)
+        self.assertLess(lcu(rotated_w, rotated_end), lcu(w, end))
+
     @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
     def test_torch_gram_fit_is_reproducible_and_reduces_error(self):
         from vqcc.dfthcsos_torch import fit_gram

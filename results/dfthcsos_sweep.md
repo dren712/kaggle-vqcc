@@ -10,6 +10,8 @@ float64 and do not include angular quantization.
 | 8 | 200 | 48 | 0 | 3000 | 0 | spectral | 4.984117 | 917.609076 | 39.901386 | 105.116022 |
 | 9 | 127 | 45 | 0 | 3000 | 0 | spectral | 3.895500 | 1336.589647 | 53.865432 | 93.965514 |
 | 9 | 127 | 45 | 0 | 2000 | 0 | warm from 3000-step row | 3.895500 | 53.865432 | 42.925064 | 94.858068 |
+| 9 | 127 | 45 | 0 | 7000 | 0 | warm from 2000-step row, sparsity 0 | 3.895500 | 42.925064 | 32.271411 | 104.853871 |
+| 9 | 127 | 45 | 0 | 6000 | 0 | warm from 2000-step row, sparsity 1e-5 | 3.895500 | 42.925064 | 32.444156 | 53.202072 |
 | 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
 | 9 | 192 | 50 | 0 | 3000 | 400 | spectral | 2.296247 | 958.300160 | 32.475180 | 104.599175 |
 | 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
@@ -124,3 +126,56 @@ steps. The continuous-only CPU run measured 11,392.204471 mHa and
 7-bit quantizer measured 11,382.968263 mHa continuously and 11,385.173037
 mHa with the recovered circuit words (quantized λ_eff 712.830135); the
 official verifier rejected that deliberately infeasible smoke candidate.
+
+## Public apex comparison
+
+The official verifier passes the public apex at `(R,B,C)=(9,127,45)`,
+`brot=7`, `J=5`: error₁ and error₂ are both 19.99999997 mHa,
+`E_gap=3.914898000039 Ha`, `Lambda=282.432235 Ha`, and
+`λ_eff=46.862142`. The circuit costs 12,862 Toffolis (6,440 ANGLE
+and 6,422 from the resource model) and 405 qubits, for a score cost
+of 244,110,052.71 over 78,016 verifier shots.
+
+It uses the same fixed shifts, normalized rank-one projectors, signed
+weights, and one-body offset formula. Its archived two-body vectors
+already coincide with the decoded 7-bit vectors. The angles use a
+different orbital tree: rounding the same decoded apex vectors on our
+balanced tree increases error₁ to 1,671 mHa and error₂ to 337 mHa.
+The apex ensemble weights are also much sparser: about 22% have
+absolute value below 1e-9 versus none in our warm-started fit at the
+same shape. Our fit has `Lambda=1102.584228 Ha`, but a gap of
+`4.088016 Ha`, close to the apex's; the LCU norm, not the gap, explains
+most of the difference in λ_eff. The final artifacts do not establish
+how the apex initialized or optimized its fit.
+
+The ANGLE compiler is a separate bottleneck. For diagnosis only, screening
+our unchanged compiler on the public angle table at the same precision
+and batch size cost 21,090 ANGLE Toffolis (block size 2) instead of 6,440.
+The public data was not used to initialize or generate any of our fits.
+
+## Verified improvement: optimize the ensemble gauge
+
+An orthogonal change of basis among the `C` terms in each block preserves
+the two-body Gram matrix, the one-body correction, and the SOS gap when
+applied to both the signed weights and the identity coefficients. Twelve
+sweeps minimizing the LCU norm in this gauge on our own `(16,200,45)`
+archive lowered `Lambda` from 1139.234618 to 825.757049 Ha without
+changing the angle words or their circuit resources.
+
+The official verifier passed over 209,664 shots: error₁ = 0.442236 mHa,
+error₂ = 19.061637 mHa, λ_eff = 82.037671, 101,536 Toffolis, 740 qubits,
+and cost **6,164,034,983.35** (14.9% below the previous fit; 25.25× the apex).
+
+```bash
+mkdir -p gauge/dfthcsos
+python -m vqcc.dfthcsos_gauge results/dfthcsos_r16_b200_c45_submission.npz \
+  gauge/dfthcsos/submission.npz --sweeps 12
+python -m vqcc.dfthcsos_circuits gauge/dfthcsos/submission.npz gauge/dfthcsos \
+  --brot 15 --batch-size 3
+python -m vqcc.verify_all gauge --tasks dfthcsos
+```
+
+The gauge-polished archive SHA-256 is
+`cc85e2e5f63e8f280bb17c6b712dfaf43cc662a5977a12694d4e30c694a396a4`.
+The verifier submission digest is
+`b76d1b6a1c64697b821a84259b1c3ccac89bc1f7dfffb961694f39367a4b2cf7`.
