@@ -5,7 +5,12 @@ import unittest
 import kickmix as km
 import numpy as np
 
-from vqcc.dfthcsos_circuits import _paired_plan, build_angle_k_family, write_angle_k_family
+from vqcc.dfthcsos_circuits import (
+    _paired_plan,
+    build_angle_k_family,
+    canonical_angle_gauge,
+    write_angle_k_family,
+)
 
 try:
     from data.verifiers.dfthcsos.scoreinfra.circuits import (
@@ -22,6 +27,32 @@ except ModuleNotFoundError as exc:
 
 
 class AngleCompilerTests(unittest.TestCase):
+    def test_canonical_gauge_clears_top_bits_and_keeps_vectors_up_to_sign(self):
+        rng = np.random.default_rng(7)
+        edges = np.array([[0, 3], [0, 1], [1, 4], [3, 2], [2, 5], [0, 6], [2, 7]])
+        words = rng.integers(0, 32, size=(40, len(edges)))
+
+        def vectors(table):
+            out = np.zeros((len(table), len(edges) + 1))
+            out[:, 0] = 1
+            for k, (parent, child) in enumerate(edges):
+                theta = np.pi * table[:, k] / 16
+                p, c = out[:, parent].copy(), out[:, child].copy()
+                out[:, parent] = np.cos(theta) * p - np.sin(theta) * c
+                out[:, child] = np.sin(theta) * p + np.cos(theta) * c
+            return out
+
+        gauged = canonical_angle_gauge(words, edges, 5)
+        self.assertLess(int(gauged.max()), 16)
+        self.assertGreaterEqual(int(gauged.min()), 0)
+        before, after = vectors(words), vectors(gauged)
+        signs = np.sign(np.sum(before * after, axis=1, keepdims=True))
+        np.testing.assert_allclose(after, signs * before, atol=1e-12)
+        self.assertTrue((signs < 0).any() and (signs > 0).any())
+        np.testing.assert_array_equal(canonical_angle_gauge(gauged, edges, 5), gauged)
+        with self.assertRaises(ValueError):
+            canonical_angle_gauge(words, edges[:-1], 5)
+
     @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
     def test_binary_round_trip(self):
         words = np.random.default_rng(42).integers(0, 4, size=(9, 5))
