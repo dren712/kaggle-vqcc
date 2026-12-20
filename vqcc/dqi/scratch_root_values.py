@@ -1,6 +1,6 @@
 """Root-value interpolation reference and reversible polynomial division."""
 from scratch_chien import WIDTH, multiply
-from scratch_key_equation import emit_product_accumulate
+from scratch_key_equation import emit_erase_products, emit_product_accumulate
 
 
 def _trim(poly):
@@ -91,3 +91,31 @@ def emit_monic_division(stream, dividend, divisor_tail, *, reverse=False):
              for j in range(degree)]
     for k, j in reversed(steps) if reverse else steps:
         emit_product_accumulate(stream, dividend[k], divisor_tail[j], dividend[k - degree + j])
+
+
+def emit_packed_division(stream, dividend, divisor, inverse_head, work, outcomes, *, reverse=False):
+    """Store quotient and remainder in the dividend bank using one clean work word."""
+    degree = len(divisor) - 1
+    if not 0 < degree < len(dividend):
+        raise ValueError("Expected a nonconstant divisor no larger than the dividend")
+    words = (*dividend, *divisor, inverse_head, work)
+    wires = [q for word in words for q in word]
+    if (any(len(word) != WIDTH for word in words) or len(wires) != len(set(wires))
+            or len(outcomes) != WIDTH or len(set(outcomes)) != WIDTH):
+        raise ValueError("Packed division needs disjoint field words and outcomes")
+
+    def rescale(word, factor, inverse):
+        emit_product_accumulate(stream, word, factor, work)
+        emit_erase_products(stream, ((work, inverse),), word, outcomes)
+        for a, b in zip(word, work, strict=True):
+            stream.write(f"SWAP q{a} q{b}\n".encode("ascii"))
+
+    indices = range(degree, len(dividend))
+    for k in indices if reverse else reversed(indices):
+        quotient = dividend[k]
+        if not reverse:
+            rescale(quotient, inverse_head, divisor[-1])
+        for j, coefficient in enumerate(divisor[:-1]):
+            emit_product_accumulate(stream, quotient, coefficient, dividend[k - degree + j])
+        if reverse:
+            rescale(quotient, divisor[-1], inverse_head)

@@ -7,7 +7,7 @@ import numpy as np
 from scratch_chien import ORDER, WIDTH, emit_value_phase_sweep
 from scratch_key_equation import evaluate, key_equation
 from scratch_polynomial import emit_convolution, emit_erase_convolution
-from scratch_root_values import emit_monic_division, value_polynomial
+from scratch_root_values import emit_monic_division, emit_packed_division, value_polynomial
 from test_scratch_chien import BATCH, FIELD, bits, parity
 
 
@@ -116,6 +116,41 @@ class RootValueTests(unittest.TestCase):
             self.assertFalse(sim.read_phase_flipped_across_shots().any())
             self.assertEqual(circuit.num_qubits, 84)
             self.assertEqual(circuit.operation_statistics().num_toffoli_like, 252)
+
+    def test_packed_nonmonic_division_and_return(self):
+        rng = np.random.default_rng(754)
+        data = rng.integers(0, ORDER + 1, (9, BATCH))
+        data[7] = rng.integers(1, ORDER + 1, BATCH)
+        data[8] = [FIELD.pow(int(head), ORDER - 1) for head in data[7]]
+        expected = data.copy()
+        for k in (4, 3, 2):
+            expected[k] = [FIELD.mul(int(a), int(b)) for a, b in zip(expected[k], data[8])]
+            for j in range(2):
+                expected[k - 2 + j] ^= [
+                    FIELD.mul(int(q), int(b)) for q, b in zip(expected[k], data[5 + j])]
+
+        words = [range(i * WIDTH, (i + 1) * WIDTH) for i in range(10)]
+        regs = km.array([km.q(q) for word in words[:-1] for q in word])
+        work = km.array([km.q(q) for q in words[-1]])
+        outcomes = km.array([km.b(i) for i in range(WIDTH)])
+        sim = km.Simulator(batch_size=BATCH, seed=218, counting_operations=True)
+        for reverse, result in ((False, expected), (True, data)):
+            stream = BytesIO()
+            emit_packed_division(stream, words[:5], words[5:8], words[8], words[9],
+                                 range(WIDTH), reverse=reverse)
+            circuit = km.Circuit(stream.getvalue().decode("ascii"))
+            if not reverse:
+                sim.use_same_registers_as(circuit)
+                sim.write_across_shots(regs, bits(data))
+            sim.do(circuit)
+            np.testing.assert_array_equal(sim.read_across_shots(regs), bits(result))
+            self.assertFalse(sim.read_across_shots(work).any())
+            self.assertFalse(sim.read_across_shots(outcomes).any())
+            self.assertFalse(sim.read_phase_flipped_across_shots().any())
+            self.assertEqual(circuit.num_qubits, 120)
+            self.assertEqual(circuit.operation_statistics().num_toffoli_like, 378)
+            self.assertEqual(sim.operation_statistics().num_toffoli_like,
+                             (1 + reverse) * 378 * BATCH)
 
     def test_degree_35_budget_and_phase_restoration(self):
         rng = np.random.default_rng(371)

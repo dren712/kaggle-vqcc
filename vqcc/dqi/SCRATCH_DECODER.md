@@ -412,3 +412,60 @@ phase must be re-expressed in retained registers or those
 operands must be reconstructed. Global syndrome restoration,
 reciprocal-output disposal, and the full key/Bezout control
 schedules are not assembled, and no official salt was run.
+
+## Why the scratch route can't beat the apex with this schedule
+
+Track degree from the pivot instead of scanning coefficients.
+At round `k`, `scratch_bm_control.py` retains the quantum bit
+`g = (d != 0) & (2L <= k)` and applies the controlled involution
+`L <- k+1-L`. The six-bit degree kernel takes 30 wires including the
+discrepancy and 11 temporary bits. All 70 rounds cost **3,461
+Toffolis forward** and the same on return, versus 60,480 round-trip
+Toffolis for rescans. The return clears `g` once the old discrepancy
+is available. Storing it independently in each round needs 70
+retained bits; recovering it instead would need a separate schedule.
+
+`emit_packed_division` reuses the dividend: high slots become
+quotient coefficients and low slots become the remainder. The
+divisor is preserved, so this division has two coefficient banks,
+not a separate quotient/remainder bank. The leading-coefficient
+rescaling uses one work word and HMR/CZ to erase the old word.
+Kickmix verified the forward and return at 120 wires and 378
+Toffolis each for five dividend words and a degree-two divisor.
+At the padded maximum value-reduction dimensions (69 dividend
+words, degree-35 divisor), emission gives **51,408 Toffolis in
+each direction**. This kernel alone needs **1,284 wires**:
+`12 × (69 + 36 + 1 reciprocal + 1 work)`. The bound below gives it
+all possible syndrome-register reuse; it does not add 840 wires.
+
+| Fixed direct BM + packed-reduction schedule | Toffolis charged |
+| --- | ---: |
+| BM discrepancy, nonconstant terms only: `42 × sum(min(k,35), k=0..69)` | 76,440 |
+| Pivot tracking, forward | 3,461 |
+| Packed final value reduction, forward | 51,408 |
+| Chien phase sweep | 45,045 |
+| **Lower bound before restoration at 1,284 wires** | **176,354 (1.136× apex)** |
+| Packed reduction return and pivot-counter return | 54,869 |
+| One divisor reciprocal: forward 210, output erase by prefix reconstruction 168 | 378 |
+| **Subtotal with those return steps, not a full decoder** | **231,601 (1.491× apex)** |
+
+At 1,284 wires the zero-error 0.95× ceiling is **147,519 mean
+Toffolis**. The first subtotal already exceeds it with a free
+return, free coefficient updates and evaluator, and a gift of
+the full convolution product in the dividend bank. The second
+subtotal charges only the identified return steps. A pure
+convolution output can be erased with zero Toffolis while its two
+operands are live. The isolated reciprocal output can be measured
+after undoing the final linear squaring, with its phase paid using
+the four reconstructed prefix products. Neither method pays the
+phase of arbitrary overwritten BM state on the syndrome for
+free. Routing and restoring the actual BM coefficients and
+all pivot history, and producing the final product within the
+packed layout, remain unpriced; they cannot improve this bound.
+
+This rules out the **fixed direct discrepancy loop plus padded
+packed final reduction**, not every scratch decoder. A different
+route would need a reduced-output modular product that never
+holds all 69 dividend words alongside the locator, or a materially
+cheaper key-equation schedule. No demonstrated full-width layout
+met 0.95×, so no circuit was assembled or officially verified.
