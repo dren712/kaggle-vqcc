@@ -33,30 +33,19 @@ def round_columns(words, shifts, brot):
     return (((words + half) >> shifts) << shifts) & ((1 << brot) - 1)
 
 
-def allocate_shifts(sensitivity, budget, max_shift):
-    """Spend ``budget`` on shifts, taking the cheapest next bit first.
+def shift_order(sensitivity, max_shift):
+    """Columns in the order their next zero bit is cheapest to take.
 
     ``sensitivity[k]`` is the cost of ``PROBE_SHIFT`` on column ``k``; each
-    further bit is modelled as four times the cost.
+    further bit is modelled as four times the cost. Counting the entries of a
+    prefix gives the shifts after that many steps.
     """
     sensitivity = np.asarray(sensitivity, dtype=float)
-    shifts = np.zeros(len(sensitivity), dtype=np.int64)
-
-    def cost(k, shift):
-        return sensitivity[k] * 4.0 ** (shift - PROBE_SHIFT) if shift else 0.0
-
-    while True:
-        steps = [
-            (cost(k, shifts[k] + 1) - cost(k, shifts[k]), k)
-            for k in range(len(shifts)) if shifts[k] < max_shift
-        ]
-        if not steps:
-            return shifts
-        step, k = min(steps)
-        if step > budget:
-            return shifts
-        budget -= step
-        shifts[k] += 1
+    steps = [
+        (sensitivity[k] * 4.0 ** (shift - PROBE_SHIFT) * (0.75 if shift > 1 else 1.0), k, shift)
+        for k in range(len(sensitivity)) for shift in range(1, max_shift + 1)
+    ]
+    return np.array([k for _, k, _ in sorted(steps)], dtype=np.int64)
 
 
 def one_body_words(inputs, two_body, edges, brot):
@@ -72,7 +61,7 @@ def one_body_words(inputs, two_body, edges, brot):
     return encode_vectors(np.linalg.eigh(h)[1].T, edges, brot)
 
 
-def plant_low_bits(inputs, words, edges, brot, max_error_2, steps=10):
+def plant_low_bits(inputs, words, edges, brot, max_error_2):
     """Return ``(words, shifts, metrics)`` for the coarsest passing rounding."""
     n = inputs.num_orbitals
     words = canonical_angle_gauge(words, edges, brot)
@@ -98,16 +87,17 @@ def plant_low_bits(inputs, words, edges, brot, max_error_2, steps=10):
         shifts = np.zeros(two.shape[1], dtype=np.int64)
         shifts[k] = min(PROBE_SHIFT, brot - 1)
         sensitivity[k] = max(metrics(table(shifts, resolve=False))["error_2"] ** 2 - base, 1e-12)
-    low, high = 0.0, 2 * (max_error_2**2 - base)
-    for _ in range(steps):
-        budget = (low + high) / 2
-        shifts = allocate_shifts(sensitivity, budget, brot - 1)
+    order = shift_order(sensitivity, brot - 1)
+    low, high = 0, len(order) + 1
+    while high - low > 1:
+        count = (low + high) // 2
+        shifts = np.bincount(order[:count], minlength=two.shape[1])
         candidate = table(shifts)
         m = metrics(candidate)
         if passes(m):
-            low, best = budget, (candidate, shifts, m)
+            low, best = count, (candidate, shifts, m)
         else:
-            high = budget
+            high = count
     return best
 
 

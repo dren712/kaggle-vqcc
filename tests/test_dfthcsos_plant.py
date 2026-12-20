@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 try:
-    from vqcc.dfthcsos_plant import allocate_shifts, round_columns
+    from vqcc.dfthcsos_plant import round_columns, shift_order
 except ImportError:  # needs PYTHONPATH=data/verifiers
     round_columns = None
 
@@ -19,11 +19,10 @@ class PlantTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             round_columns(words, [0, 1], 5)
 
-    def test_allocate_shifts_spends_budget_on_insensitive_columns(self):
-        shifts = allocate_shifts([64.0, 1.0, 4.0], 2.0, 6)
-        np.testing.assert_array_equal(shifts, [0, 3, 2])
-        np.testing.assert_array_equal(allocate_shifts([1.0, 1.0], 1e9, 4), [4, 4])
-        np.testing.assert_array_equal(allocate_shifts([1.0, 1.0], 0.0, 4), [0, 0])
+    def test_shift_order_takes_cheapest_bits_first(self):
+        order = shift_order([64.0, 1.0, 4.0], 3)
+        np.testing.assert_array_equal(order, [1, 1, 2, 1, 2, 2, 0, 0, 0])
+        np.testing.assert_array_equal(np.bincount(order[:5], minlength=3), [0, 3, 2])
 
 
 if __name__ == "__main__":
