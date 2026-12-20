@@ -58,9 +58,56 @@ root-phase kernel, the 864-qubit budget leaves about 164,200 mean Toffolis
 for the key equation, values and any return work. The width and remaining
 budget are design gates, not predicted results.
 
-The first milestone tests the source-generated kernel with supplied value
-words against an independent field/phase reference. Next, validate a
-key-equation stage on all supported degrees with matched Kickmix inputs,
-then integrate coherent root-value production and repayment. Do not
-publish official numbers until the assembled circuit restores its inputs
-and passes both salts.
+## Key-equation milestone
+
+`scratch_key_equation.py` implements a scalar fraction-free BM reference
+and an independently generated GF(2^12) multiply-accumulate. The
+multiplier evaluates cubic polynomials at seven GF(8) points, uses six
+binary products at each point, and folds interpolation and reduction
+into the output parities. It uses 42 CCX without scratch. The in-place
+coefficient update `C <- b*C + d*B` uses 126 CCX per call: one
+multiplication to compute `b*C`, one with the supplied inverse of `b`
+to clear the old `C`, and one to accumulate `d*B`. Kickmix measured
+126 Toffolis per shot at 72 qubits for the isolated update (five input
+words and one reusable 12-qubit scratch word). This is not a width
+measurement of the key equation: it excludes the rest of the
+polynomials, pivot, discrepancy and branch history storage.
+
+The reference checks the locator and amplitude identity at known roots
+for every supported weight, including a word with zero first
+discrepancy. The KMX test separately compares the coefficient update
+against field arithmetic on 256 matched inputs and checks that the
+scratch and phase are clean. The full key-equation schedule has not
+been emitted or compared against the fallback decoder.
+
+On 256 samples from the verifier's input distribution (NumPy seed
+`20261220`), the scalar reference counted mean field products of
+1,274.0625 for discrepancies, 1,032.0625 for pivot scaling, 970.9141
+for shifted updates, and 500.6875 for the evaluator. The running budget
+adds 45,045 Toffolis for Chien phase, assumes zero errors and treats 864
+qubits as a target, not a measured full width:
+
+| Partial schedule | Projected mean Toffolis | At 840 qubits | At 864 qubits |
+| --- | ---: | ---: | ---: |
+| Reference arithmetic with one product per scale | 203,709.52 | 0.56146× | 0.59400× |
+| Same schedule priced with the measured in-place scale-and-clear kernel | 247,056.14 | 0.68093× | 0.72039× |
+
+These projections omit reversible degree and shift logic, pivot inverse
+generation, root amplitude production and global restoration. They
+price the reference's input-dependent arithmetic counts, not the mean
+of an emitted controlled circuit. **The direct in-place schedule is
+over the 0.61× target even at the 840-qubit floor.** Do not expand it
+into a full emitter as-is.
+
+The next design gate is a reversible shear schedule: instead of
+rescaling all coefficients, normalize one discrepancy per iteration
+and update by `C <- C + ratio * z^shift * B`, or obtain the same
+kind of update from a Euclidean representation. That trades whole
+polynomial scaling for a reciprocal and the storage/repayment of pivot
+information. The old discrepancy cannot generally be recovered by
+re-evaluating it on the updated locator, since the update cancels it.
+Account for the storage and phase of that information, including how
+the original syndrome is recovered, before projecting a full cost.
+After a complete key-equation stage passes, integrate coherent root
+values, phase application and restoration, then run both official
+salts on the assembled circuit.
