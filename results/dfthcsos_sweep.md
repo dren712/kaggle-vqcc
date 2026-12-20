@@ -486,6 +486,37 @@ the verifier digest is
 `09618ccdd1c641e2140d02cc8f6798bb18b9873715fe4ada3a909b33d9400971`
 (86,656 shots).
 
+#### 1,408-row (9,148,45) table for low-bit planting
+
+`results/dfthcsos_r9_b148_c45_b13_preplant.npz` contains the continuous
+factors and the nearest 13-bit words on the balanced tree, with the
+one-body words recomputed from the decoded leaves. No low-bit planting
+or ensemble gauge has been applied. The continuous fit reached
+15.422556 mHa error₂ and E_gap = 4.094857 Ha (0.179959 Ha above the
+floor). The pre-plant word check gives error₂ = 17.136635 mHa
+(2.863365 mHa slack) and E_gap = 4.089652 Ha (0.174754 Ha above the
+floor). To plant low bits from the PR #9 checkout:
+
+```bash
+PYTHONPATH="$FIT_REPO/data/verifiers" python -m vqcc.dfthcsos_plant \
+  "$FIT_REPO/results/dfthcsos_r9_b148_c45_b13_preplant.npz" run/dfthcsos \
+  --brot 13 --batch-size 2
+```
+
+Separately, applying 12 ensemble-gauge sweeps before sign gauging and
+planting to a 20 mHa cap produced the following official verification
+results on PR #9 head `9f803bd`. The two final archives are
+`results/dfthcsos_r9_b148_c45_b13_pr9_submission.npz` and
+`results/dfthcsos_r9_b148_c45_b14_pr9_submission.npz`; rebuild with the
+same J=2 command as above for the 1,354-row tables, substituting the
+archive and brot. The 1,408 rows fit the single-pass row limit at 13
+bits but exceed it at 14 bits.
+
+| brot | Leaf low-bit columns zeroed | Verified error₂ (mHa) | Slack (mHa) | E_gap (Ha) | Gap margin (Ha) | λ_eff | Toffolis | Qubits | Verified cost |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 13 | 51 | 19.983180 | 0.016820 | 4.097702 | 0.182804 | 52.417664 | 28504 | 717 | 1,071,279,079.8370078 |
+| 14 | 141 | 19.990037 | 0.009963 | 4.098934 | 0.184036 | 52.425591 | 42752 | 719 | 1,611,493,878.1382072 |
+
 ### Seven-bit fitting experiment
 
 Warm-starting from the 6,000-step sparse `(9,127,45)` row (seed 0,
