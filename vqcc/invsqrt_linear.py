@@ -30,6 +30,34 @@ def add_signed(tape, sign, source, target, carry=False):
     frame(tape, sign, target)
 
 
+def toggle_digit23(tape, root, next_sign, target):
+    """XOR row 23's sign from row 22's sign and the four high divisor bits."""
+    d, c, b, a = root[-4:]
+    start = len(tape.gates)
+    zero, inner, one = (tape.alloc() for _ in range(3))
+    xor(tape, b, a)
+    xor(tape, True, a)
+    tape.gate("AND", c, a, zero)
+    xor(tape, True, a)
+    xor(tape, b, a)
+    xor(tape, a, zero)
+    xor(tape, True, b)
+    xor(tape, True, d)
+    tape.gate("AND", b, d, inner)
+    xor(tape, True, d)
+    xor(tape, True, b)
+    xor(tape, c, inner)
+    xor(tape, True, a)
+    tape.gate("AND", a, inner, one)
+    xor(tape, True, a)
+    xor(tape, b, one)
+    xor(tape, zero, one)
+    prepare = tape.gates[start:]
+    xor(tape, zero, target)
+    tape.gate("CCX", next_sign, one, target)
+    tape.undo(prepare)
+
+
 def reciprocal_word(tape, root, numerator):
     shift, taper, drop = 13, 10, 2
     bottom = taper + 2
@@ -52,6 +80,9 @@ def reciprocal_word(tape, root, numerator):
         if bit == 24:
             toggle_main_digit(tape, root, register[offset + width - 1], sign)
             tape.free(sign)
+        if bit == 23:
+            toggle_digit23(tape, root, register[offset + width - 1], sign)
+            tape.free(sign)
 
     window = register[:width - 1]
     sign = register[width - 1]
@@ -72,6 +103,8 @@ def reciprocal_word(tape, root, numerator):
     xor(tape, digits[bottom - 1], spare)
     xor(tape, root[taper - 1], spare)
     tape.free(spare)
+    digits[23] = tape.alloc()
+    toggle_digit23(tape, root, digits[22], digits[23])
     digits[24] = tape.alloc()
     toggle_main_digit(tape, root, digits[23], digits[24])
     word = [window[-1], *(digits[bit] for bit in range(drop, 25))]
@@ -81,7 +114,7 @@ def reciprocal_word(tape, root, numerator):
 
 
 def arithmetic():
-    tape = Tape(22, 57)
+    tape = Tape(22, 56)
     x = list(range(22))
     flags = normalize(tape, x)
     delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)

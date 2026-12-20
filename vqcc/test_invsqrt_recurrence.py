@@ -161,9 +161,9 @@ class RecurrenceTest(unittest.TestCase):
 
     def test_linear_phase_and_cleanup(self):
         circuit = build_linear_circuit()
-        self.assertLessEqual(circuit.num_qubits, 57)
+        self.assertLessEqual(circuit.num_qubits, 56)
         stats = circuit.operation_statistics()
-        self.assertLessEqual(stats.num_toffoli_like, 1478)
+        self.assertLessEqual(stats.num_toffoli_like, 1504)
         self.assertEqual(stats.num_z_pow(min_clifford_hierarchy_level=4), 33)
         edges = 4 ** np.arange(1, 11)
         xs = np.r_[np.arange(1, 256), edges - 1, edges, edges + 1, 3133452,
