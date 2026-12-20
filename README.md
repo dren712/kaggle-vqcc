@@ -35,6 +35,29 @@ The generator writes `submission.npz` and `angle_k_*.kmb`; omit
 It writes the candidate even when the accuracy targets are missed, then
 reports `FAIL` and exits nonzero. The default fit is experimental and is
 not known to pass the verifier or beat the public baseline.
+Quantized archives store `tree_edges` and `angle_words` in verifier order:
+the first `N` rows are one-body vectors, followed by `R × B` leaf rows in
+block-major order. The Boolean `zero_angle_mask` marks zero words, and
+`zero_vector_mask` marks mathematically zero decoded orbital coordinates,
+including quadrantal rotations that may leave floating-point roundoff.
+
+To run just the continuous fit with PyTorch (tested version: 2.5.1;
+use a CUDA build for GPU runs), set `--backend auto` for CUDA when available
+or CPU otherwise. Use `--backend cuda` to require a GPU. For example:
+
+```bash
+OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 PYTHONPATH=data/verifiers \
+  python -m vqcc.dfthcsos_factorize continuous.npz --backend auto --continuous-only \
+  --r 9 --b 127 --c 45 --seed 0 --iters 3000
+```
+
+This reports `continuous_error_2_mHa` and the official vector evaluator's
+`lambda_eff`. The NPZ contains unquantized factors, not circuits. Resume the
+Gram fit with `--initial-factors continuous.npz`; omit `--continuous-only` to
+run the existing CPU energy optimization, angle quantization and refit after
+the Gram fit. Add `--adam-iterations N` to warm up with Adam before L-BFGS.
+To reproduce factors exactly, keep the same command, reference data, device,
+thread settings and software versions; CPU and GPU results can differ.
 
 ## Score
 

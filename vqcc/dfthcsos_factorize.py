@@ -203,16 +203,48 @@ def balanced_tree(n):
     return np.array([((i - 1) // 2, i) for i in range(1, n)], dtype=np.int64).reshape(-1, 2)
 
 
-def encode_vectors(vectors, edges, brot):
+def orbital_tree(u, w):
+    n = u.shape[-1]
+    magnitudes = u.reshape(-1, n)**2
+    weight = np.sum(w**2, axis=-1).ravel()
+    affinity = magnitudes.T @ (magnitudes * weight[:, None])
+    order = [0]
+    remaining = list(range(1, n))
+    for parent, _ in balanced_tree(n):
+        child = int(np.argmax(affinity[order[parent], remaining]))
+        order.append(remaining.pop(child))
+    return np.asarray(order)[balanced_tree(n)]
+
+
+def vector_angles(vectors, edges):
     v = np.array(vectors, dtype=float, copy=True)
-    words = np.empty((len(v), len(edges)), dtype=np.int64)
+    angles = np.empty((len(v), len(edges)))
     for k in reversed(range(len(edges))):
         p, q = edges[k]
         a, b = v[:, p], v[:, q]
-        theta = np.arctan2(b, a)
-        words[:, k] = np.rint(theta * (1 << (brot - 1)) / np.pi).astype(np.int64) % (1 << brot)
+        angles[:, k] = np.arctan2(b, a)
         v[:, p] = np.hypot(a, b)
-    return words
+    return angles
+
+
+def encode_vectors(vectors, edges, brot):
+    angles = vector_angles(vectors, edges)
+    return np.rint(angles * (1 << (brot - 1)) / np.pi).astype(np.int64) % (1 << brot)
+
+
+def angle_archive(words, edges, brot):
+    zero_vectors = np.ones((len(words), len(edges) + 1), dtype=bool)
+    zero_vectors[:, 0] = False
+    for k, (parent, child) in enumerate(edges):
+        word = words[:, k]
+        parent_zero = zero_vectors[:, parent].copy()
+        zero_vectors[:, child] = parent_zero | (word % (1 << (brot - 1)) == 0)
+        if brot > 1:
+            zero_vectors[:, parent] = parent_zero | (word % (1 << (brot - 1)) == 1 << (brot - 2))
+    return {
+        "tree_edges": edges, "angle_words": words,
+        "zero_angle_mask": words == 0, "zero_vector_mask": zero_vectors,
+    }
 
 
 def optimize_offsets(h_base, x, w, gap_base, gap_minimum, initial=None):
@@ -587,7 +619,9 @@ def error_and_h(target, u, w, h_packed, offsets, n):
     return float(np.linalg.norm(x.T @ x - target)), h
 
 
-def factorize(r, b, c, brot, iterations, ridge, sparsity, seed):
+def factorize(r, b, c, brot, iterations, ridge, sparsity, seed, *, backend=None,
+              adam_iterations=0, continuous_only=False, initial_factors=None,
+              quantization_steps=0, tree="balanced", joint_offsets=False):
     from dfthcsos.scoreinfra import dfthc_math as math
     from dfthcsos.scoreinfra import reference
     from dfthcsos.verify import E_GAP_FLOOR, SubmissionInputs, evaluate_words
@@ -600,21 +634,77 @@ def factorize(r, b, c, brot, iterations, ridge, sparsity, seed):
     target, reference_factor, u, w, tracker = initialize_factorization(
         ref["tei"], s, r, b, c, ridge, seed
     )
+    initial_offsets = None
+    if initial_factors is not None:
+        with np.load(initial_factors) as factors:
+            u = np.asarray(factors["U"], dtype=np.float64)
+            w = np.asarray(factors["W"], dtype=np.float64)
+            if joint_offsets and "H2_I" in factors:
+                initial_offsets = np.asarray(factors["H2_I"], dtype=np.float64)
+        if u.shape != (r, b, n) or w.shape != (r, b, c):
+            raise ValueError("initial factors must match the requested R, B, C and reference N")
+        norms = np.linalg.norm(u, axis=-1, keepdims=True)
+        if not (np.isfinite(norms).all() and np.all(norms > 0) and np.isfinite(w).all()):
+            raise ValueError("initial factors must have finite weights and finite nonzero row norms")
+        u = u / norms
+        if initial_offsets is not None:
+            if initial_offsets.shape != (r, c) or not np.isfinite(initial_offsets).all():
+                raise ValueError("initial H2_I must have shape (R, C) and finite values")
+            initial_offsets = initial_offsets - w.sum(axis=1)
     gap_base = reference.UPPER_ENERGY - ref["ecore"] + ref["electrons"] * beta_1
     h_base = ref["h1_thc"] - 0.5 * ref["electrons"] * s + beta_1 * np.eye(n)
     p, q, scale = symmetric_pairs(n)
     h_packed = h_base[p, q] * scale
     zero = np.zeros((r, c))
+    joint = None
+    if joint_offsets:
+        if backend is None:
+            raise ValueError("joint offsets require a PyTorch backend")
+        if initial_offsets is None:
+            initial_offsets = ridge_offsets(packed_factors(u, w), h_packed, ridge).reshape(r, c)
+        joint = (h_packed, gap_base, E_GAP_FLOOR + CONTINUOUS_GAP_MARGIN, initial_offsets)
     tracker["seed_error_2"], _ = error_and_h(target, u, w, h_packed, zero, n)
 
-    u, w = _StageOneFit(u, w, reference_factor, sparsity).optimize(iterations)
+    offsets = None
+    if backend is None:
+        u, w = _StageOneFit(u, w, reference_factor, sparsity).optimize(iterations)
+    else:
+        from vqcc.dfthcsos_torch import fit_gram
+
+        fit = fit_gram(
+            u, w, reference_factor, sparsity, iterations, device=backend, seed=seed,
+            adam_iterations=adam_iterations, joint=joint,
+        )
+        u, w = fit[:2]
+        if joint is not None:
+            offsets = fit[2]
     x = packed_factors(u, w)
     tracker["stage1_error_2"], _ = error_and_h(target, u, w, h_packed, zero, n)
-    offsets = ridge_offsets(x, h_packed, ridge).reshape(r, c)
+    ridge_seed = ridge_offsets(x, h_packed, ridge).reshape(r, c)
+    if offsets is None:
+        offsets = ridge_seed
     tracker["zero_offset_h_fro"] = float(np.linalg.norm(h_packed))
-    tracker["ridge_offset_h_fro"] = float(np.linalg.norm(h_packed - offsets.ravel() @ x))
+    tracker["ridge_offset_h_fro"] = float(np.linalg.norm(h_packed - ridge_seed.ravel() @ x))
 
     continuous_gap_floor = E_GAP_FLOOR + CONTINUOUS_GAP_MARGIN
+    if continuous_only:
+        offsets = polish_offsets(
+            x, w, offsets, h_base, h_packed, gap_base, continuous_gap_floor, ridge, iterations
+        )
+        error, h = error_and_h(target, u, w, h_packed, offsets, n)
+        one_body = np.linalg.eigh(h)[1].T
+        vectors = np.vstack((one_body, u.reshape(-1, n)))
+        metrics = math.evaluate_dfthc_vectors(
+            vectors, w, offsets, s, beta_1, ref, energy_upper=reference.UPPER_ENERGY
+        )
+        tracker["continuous_error_2"] = error
+        tracker["continuous_E_gap"] = metrics["E_gap"]
+        arrays = {
+            "U": u, "W": w, "H2_I": offsets + w.sum(axis=1), **shifts,
+            "one_body_vectors": one_body,
+        }
+        return arrays, tracker, metrics
+
     offsets, _ = optimize_offsets(
         h_base, unpack_pairs(x, n), w, gap_base, continuous_gap_floor, initial=offsets
     )
@@ -626,8 +716,15 @@ def factorize(r, b, c, brot, iterations, ridge, sparsity, seed):
         gap_base - 2 * values[values < 0].sum() + 0.5 * np.vdot(offsets, offsets)
     )
 
-    edges = balanced_tree(n)
-    two_body_words = encode_vectors(u.reshape(-1, n), edges, brot)
+    edges = orbital_tree(u, w) if tree == "affinity" else balanced_tree(n)
+    if quantization_steps:
+        from vqcc.dfthcsos_torch import fit_angle_words
+
+        two_body_words, w = fit_angle_words(
+            u, w, reference_factor, edges, brot, sparsity, quantization_steps, device=backend,
+        )
+    else:
+        two_body_words = encode_vectors(u.reshape(-1, n), edges, brot)
     decoded = math.reconstruct_u_vectors(two_body_words / (1 << (brot - 1)), edges)
     decoded = decoded.reshape(r, b, n)
     decoded /= np.linalg.norm(decoded, axis=-1, keepdims=True)
@@ -658,7 +755,7 @@ def factorize(r, b, c, brot, iterations, ridge, sparsity, seed):
         energy_upper=reference.UPPER_ENERGY,
     )
     metrics = evaluate_words(inputs, words, edges, brot)
-    return {**params, "tree_edges": edges, "angle_words": words}, tracker, metrics
+    return {**params, **angle_archive(words, edges, brot)}, tracker, metrics
 
 
 def main():
@@ -668,10 +765,22 @@ def main():
     parser.add_argument("--b", type=int, default=127)
     parser.add_argument("--c", type=int, default=35)
     parser.add_argument("--brot", type=int, default=7)
-    parser.add_argument("--iterations", type=int, default=120)
+    parser.add_argument("--iterations", "--iters", type=int, default=120)
     parser.add_argument("--ridge", type=float, default=1e-7)
     parser.add_argument("--sparsity", type=float, default=1e-8)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--backend", choices=("numpy", "auto", "cuda", "cpu"), default="numpy",
+                        help="PyTorch auto-selects CUDA or CPU; default: existing NumPy fit")
+    parser.add_argument("--adam-iterations", type=int, default=0,
+                        help="optional PyTorch Adam steps before L-BFGS")
+    parser.add_argument("--initial-factors", type=Path, help="warm-start NPZ with matching U and W")
+    parser.add_argument("--tree", choices=("balanced", "affinity"), default="balanced")
+    parser.add_argument("--joint-offsets", action="store_true",
+                        help="fit the one-body offsets together with the Gram factors on PyTorch")
+    parser.add_argument("--quantization-steps", type=int, default=0,
+                        help="Adam steps with straight-through angles before the fixed-word refit")
+    parser.add_argument("--continuous-only", action="store_true",
+                        help="write continuous factors and skip angle quantization")
     parser.add_argument("--emit-circuits", action="store_true", help="write a submission directory")
     parser.add_argument("--batch-size", type=int, help="ANGLE words per batch (default: 5)")
     parser.add_argument("--block-size", type=int, help="override automatic QROAM block selection")
@@ -682,6 +791,15 @@ def main():
         parser.error("ridge must be finite and positive")
     if not np.isfinite(args.sparsity) or args.sparsity < 0 or args.seed < 0:
         parser.error("sparsity must be finite and non-negative; seed must be non-negative")
+    if args.adam_iterations < 0 or (args.adam_iterations and args.backend == "numpy"):
+        parser.error("adam-iterations must be non-negative and requires a PyTorch backend")
+    if args.quantization_steps < 0 or (args.quantization_steps and
+                                       (args.backend == "numpy" or args.continuous_only)):
+        parser.error("quantization-steps must be non-negative and requires a quantized PyTorch fit")
+    if args.joint_offsets and args.backend == "numpy":
+        parser.error("--joint-offsets requires a PyTorch backend")
+    if args.continuous_only and args.emit_circuits:
+        parser.error("--continuous-only cannot emit circuits")
     if not args.emit_circuits and (args.batch_size is not None or args.block_size is not None):
         parser.error("--batch-size and --block-size require --emit-circuits")
     out = args.out
@@ -694,26 +812,37 @@ def main():
         out = args.out / "submission.npz"
         if out.exists():
             parser.error(f"submission file already exists: {out}")
-    from dfthcsos.verify import E_GAP_FLOOR, passes_accuracy
+    from dfthcsos.verify import ERROR_2_THRESHOLD, E_GAP_FLOOR, passes_accuracy
 
     start = time.perf_counter()
     arrays, tracker, metrics = factorize(
-        args.r, args.b, args.c, args.brot, args.iterations, args.ridge, args.sparsity, args.seed
+        args.r, args.b, args.c, args.brot, args.iterations, args.ridge, args.sparsity, args.seed,
+        backend=None if args.backend == "numpy" else args.backend,
+        adam_iterations=args.adam_iterations, continuous_only=args.continuous_only,
+        initial_factors=args.initial_factors,
+        quantization_steps=args.quantization_steps, tree=args.tree, joint_offsets=args.joint_offsets,
     )
     if args.emit_circuits:
         write_angle_k_family(
             arrays["angle_words"], args.brot, batch_size, args.out, block_size=args.block_size
         )
     np.savez(out, **arrays)
-    passed = (
-        tracker["continuous_error_2"] < CONTINUOUS_ERROR_TARGET
-        and tracker["continuous_E_gap"] > E_GAP_FLOOR + CONTINUOUS_GAP_MARGIN
-        and passes_accuracy(metrics)
-        and metrics["error_2"] <= QUANTIZED_ERROR_TARGET
-        and metrics["E_gap"] > E_GAP_FLOOR + QUANTIZED_GAP_MARGIN
-    )
+    if args.continuous_only:
+        passed = tracker["continuous_error_2"] < ERROR_2_THRESHOLD and passes_accuracy(metrics)
+    else:
+        passed = (
+            tracker["continuous_error_2"] < CONTINUOUS_ERROR_TARGET
+            and tracker["continuous_E_gap"] > E_GAP_FLOOR + CONTINUOUS_GAP_MARGIN
+            and passes_accuracy(metrics)
+            and metrics["error_2"] <= QUANTIZED_ERROR_TARGET
+            and metrics["E_gap"] > E_GAP_FLOOR + QUANTIZED_GAP_MARGIN
+        )
     print(json.dumps({
+        "R": args.r,
+        "B": args.b,
+        "C": args.c,
         **tracker,
+        "continuous_error_2_mHa": 1e3 * tracker["continuous_error_2"],
         "stage1_target_met": tracker["stage1_error_2"] < STAGE1_ERROR_TARGET,
         **metrics,
         "runtime_seconds": time.perf_counter() - start,
