@@ -34,7 +34,11 @@ def scale_network(factor):
     """Return a CNOT/SWAP schedule for multiplying a little-endian field word."""
     if not 0 < factor <= ORDER:
         raise ValueError("Multiplication must be invertible")
-    columns = [multiply(factor, 1 << i) for i in range(WIDTH)]
+    return linear_network(tuple(multiply(factor, 1 << i) for i in range(WIDTH)))
+
+
+def linear_network(columns):
+    """Return a CNOT/SWAP schedule for an invertible field-word linear map."""
     rows = [sum(((column >> i) & 1) << j for j, column in enumerate(columns))
             for i in range(WIDTH)]
     operations = []

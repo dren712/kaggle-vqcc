@@ -345,3 +345,27 @@ a realizable layout for this emitter. To use the faster
 multiplication at the final value-conversion dimensions, the caller
 needs an in-place or reduced-output representation rather than
 allocating three polynomial banks.
+
+## Reciprocal emitter
+
+`scratch_inverse.py` computes the zero-safe reciprocal with five
+field products and CNOT-only Frobenius maps. Each intermediate
+`x^(2^k-1)` is measured only while its producing operands can
+still be recovered from live words; bilinear phase repayment
+therefore uses no extra Toffolis. Exhaustive Kickmix testing of all
+4,096 inputs measured **210 Toffolis**, **84 quantum wires**
+(input, output and five scratch words), clean scratch and no
+residual phase. This clears internal addition-chain work, not
+the exposed reciprocal output after a caller uses it.
+
+| Updated partial budget at assumed 863 wires | Mean-equivalent Toffolis | Projected ratio |
+| --- | ---: | ---: |
+| Eval/interpolation arithmetic and root sweep | 269,208.52 | 0.78317× |
+| Above plus 17.79 forward value-conversion reciprocals | 272,944.22 | 0.79404× |
+| Above plus one forward key-equation reciprocal per round (70) | 287,644.22 | 0.83680× |
+
+The value reciprocal frequency comes from the scalar schedule;
+70 key-equation reciprocals is a fixed budgeting assumption, not
+a measured coherent schedule. None of these rows allocates the
+required whole-circuit storage or clears the exposed reciprocals
+and degree history.
