@@ -820,7 +820,12 @@ def _sword_g0(F8, c, o, T, R, s, nb, lits, tog, tstate, par, first=False):
             if os.environ.get("FC8DBG"):
                 print("FC8DBG table stage %s given %s budget %d lent %d" % (bs_, given, _bud8, len(pend_)))
             _done8 = False
-            if pg.get("serial"):
+            if pg.get("shared"):
+                _sc8 = CP.schedule_shared_terms(pg, len(_ins8), _bud8)
+                assert _sc8 is not None, "shared folded-word stage exceeds scratch budget"
+                k_ += CP.emit(c, pg, _ins8, _out8, _bud8, _sc8)
+                _done8 = True
+            elif pg.get("serial"):
                 k_ += _serial_table_bit(c, CP, pg, _ins8, _out8[0])
                 _done8 = True
             if sw.get("span"):                                   # FC8 span: XOR-combination storage (my

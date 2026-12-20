@@ -1,6 +1,7 @@
 import argparse
 import itertools
 import json
+from functools import cache
 from pathlib import Path
 
 
@@ -133,9 +134,12 @@ def flat(rows, n):
 
 
 def factored_terms(rows, n):
+    return factor_masks(interpolate(rows, n), n)
+
+
+def factor_masks(masks, n):
     gates, output = [], []
     prefix = {}
-    masks = interpolate(rows, n)
     remaining = {m for m in masks if m.bit_count() > 1}
     terms = [[[m.bit_length() - 1]] for m in masks if m.bit_count() <= 1]
     while remaining:
@@ -204,6 +208,85 @@ def table_stages(values, nout, *, cleanup=False, serial=False):
         remaining.remove(bit)
         finished.add(bit)
     return result
+
+
+def share_terms(parts, n, nout):
+    gates, outputs, products = [], [set() for _ in range(nout)], {}
+    for masks, targets in parts:
+        program = factor_masks(masks, n)
+        indices = list(range(n))
+        for gate in program["gates"]:
+            key = tuple(sorted(tuple(sorted(indices[i] for i in gate[side])) for side in ("left", "right")))
+            if key not in products:
+                products[key] = n + len(gates)
+                gates.append(dict(left=list(key[0]), right=list(key[1])))
+            indices.append(products[key])
+        out = set()
+        for i in program["outputs"][0]:
+            out ^= {indices[i] if i >= 0 else -1}
+        for target in targets:
+            outputs[target] ^= out
+    return dict(gates=gates, outputs=[sorted(out) for out in outputs], shared=1)
+
+
+def shared_table_stages(values, nout, scratch, schedule):
+    nin = (len(values) - 1).bit_length()
+    all_bits = frozenset(range(nout))
+
+    @cache
+    def solve(done, need_share):
+        if done == all_bits:
+            return None if need_share else (0, [])
+        known = sorted(done)
+        n = nin + len(known)
+        bits = sorted(all_bits - done)
+        best = None
+        cols = [row | (sum((v >> k & 1) << j for j, k in enumerate(known)) << nin)
+                for row, v in enumerate(values)]
+        inputs, outputs = list(range(nin)), list(range(nin, n))
+        orders = [inputs + outputs, inputs[::-1] + outputs]
+        if known:
+            orders.extend([outputs + inputs, outputs + inputs[::-1]])
+        for order in orders:
+            keys = [sum((col >> i & 1) << j for j, i in enumerate(order)) for col in cols]
+            polys = {b: set(interpolate(dict(zip(keys, (v >> b & 1 for v in values))), n)) for b in bits}
+            for size in (1, 2):
+                for targets in itertools.combinations(bits, size):
+                    if size == 1:
+                        partitions = [(polys[targets[0]], (0,))]
+                    else:
+                        a, b = (polys[i] for i in targets)
+                        partitions = [(a - b, (0,)), (b - a, (1,)), (a & b, (0, 1))]
+                    program = share_terms(partitions, n, size)
+
+                    def remap(i):
+                        return order[i] if 0 <= i < n else i
+
+                    program["gates"] = [{side: [remap(i) for i in form] for side, form in gate.items()}
+                                        for gate in program["gates"]]
+                    program["outputs"] = [[remap(i) for i in form] for form in program["outputs"]]
+                    sched = schedule(program, n, scratch + len(bits) - size)
+                    if sched is None:
+                        continue
+                    common = 0
+                    if size == 2:
+                        cones = [set(out) for out in program["outputs"]]
+                        for i in reversed(range(n, n + len(program["gates"]))):
+                            for cone in cones:
+                                if i in cone:
+                                    cone.update(j for side in program["gates"][i - n].values() for j in side if j >= n)
+                        common = sum(i >= n for i in cones[0] & cones[1])
+                    rest = solve(done.union(targets), need_share and not common)
+                    if rest is None:
+                        continue
+                    cost = sched[0] + rest[0]
+                    if best is None or cost < best[0]:
+                        best = cost, [[list(targets), known, program], *rest[1]]
+        return best
+
+    solution = solve(frozenset(), True) or solve(frozenset(), False)
+    assert solution is not None, "no shared table schedule within the scratch budget"
+    return solution[1]
 
 
 def folded_columns(o, parts):

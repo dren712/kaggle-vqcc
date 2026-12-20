@@ -5,7 +5,10 @@ from math import isqrt
 import kickmix as km
 import numpy as np
 
-from vendor.family_c.derive_logic import router as family_c_router, staged, table_stages
+from vendor.family_c.derive_logic import router as family_c_router, shared_table_stages, staged, table_stages
+from vendor.family_c.source.invsqrt_fc2_patch_h1c import prog_eval
+from vendor.family_c.source.invsqrt_fc_kit import Circ
+from vendor.family_c.source.invsqrt_fw_chiprog import emit, schedule_shared_terms
 from vqcc.invsqrt_linear import build_circuit as build_linear_circuit
 from vqcc.invsqrt_recurrence import (
     Tape,
@@ -45,6 +48,18 @@ class FamilyCDerivationTests(unittest.TestCase):
             self.assertEqual(table_stages(values, 1, cleanup=cleanup, serial=True), [
                 [0, [], dict(gates=[dict(left=[0], right=[1, 2])], outputs=[[3]], serial=1)],
             ])
+
+    def test_folded_table_shares_products_across_outputs(self):
+        values = [((row & 3) == 3) * (3 ^ (row >> 2)) for row in range(16)]
+        [(bits, given, program)] = shared_table_stages(values, 2, 2, schedule_shared_terms)
+        self.assertEqual((bits, given), ([0, 1], []))
+        self.assertEqual(prog_eval(program, 4), values)
+        self.assertIsNone(schedule_shared_terms(program, 4, 0))
+        circ = Circ(n_fixed=6)
+        schedule = schedule_shared_terms(program, 4, 1)
+        emit(circ, program, list(range(4)), [4, 5], 1, sched=schedule)
+        self.assertEqual(circ.toffolis_exp(), 3)
+        self.assertEqual(circ.live, 6)
 
 
 def read(sim, wires):

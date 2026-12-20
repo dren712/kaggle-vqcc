@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified in kaggle-vqcc; see ../NOTICE.
 """invsqrt_fw_chiprog.py -- F3 (ninth holder, 2026-11-14): straight-line AND/XOR programs (F1's minand format) emitted
 on FC's kit with a temp budget, and the H1' (m 7) carry rule Chi = C >> 1 by such a program.
 
@@ -204,6 +205,39 @@ def _deps(prog, n):
     for g in prog["gates"]:
         out.append(sorted({x - n for x in g["left"] + g["right"] if x >= n}))
     return out
+
+
+def schedule_shared_terms(prog, n, budget):
+    uses = [sum(n + g in out for out in prog["outputs"]) for g in range(len(prog["gates"]))]
+    children = [[] for _ in uses]
+    roots = []
+    for g, deps in enumerate(_deps(prog, n)):
+        assert len(deps) <= 1, "shared terms must be chains of products"
+        (children[deps[0]] if deps else roots).append(g)
+    actions = []
+    cost = 0
+
+    def visit(g, free):
+        nonlocal cost
+        if children[g] or (uses[g] > 1 and free):
+            if not free:
+                return False
+            cost += 1
+            actions.append(("C", g))
+            if uses[g]:
+                actions.append(("O", g))
+            for child in children[g]:
+                if not visit(child, free - 1):
+                    return False
+            actions.append(("E", g))
+        elif uses[g]:
+            cost += uses[g]
+            actions.append(("D", g))
+        return True
+
+    if all(visit(g, budget) for g in roots):
+        return cost, actions
+    return None
 
 
 def schedule(prog, n, budget, zero_outs=False):

@@ -21,9 +21,10 @@ POOLS = {
 
 def configure(source, tools, recipe, out):
     sys.path[:0] = [str(source), str(tools)]
-    from derive_logic import folded_values, router, staged, table_stages
+    from derive_logic import folded_values, router, shared_table_stages, staged, table_stages
     from invsqrt_fc2_patch_h1c import active_parts, opts
     from invsqrt_fk_angles import reference
+    from invsqrt_fw_chiprog import schedule_shared_terms
     from fit_cubic import main as fit
     from derive_chi import programs
     from r57_inv_arch2_model import chain_y
@@ -43,7 +44,7 @@ def configure(source, tools, recipe, out):
     sw = o["sw"]
     values = folded_values(o, active_parts(o))
     sw["vals"] = values
-    sw["stages"] = table_stages(values, 6, serial=True)
+    sw["stages"] = shared_table_stages(values, 6, scratch=2, schedule=schedule_shared_terms)
     sw["clear"] = table_stages(values, 6, cleanup=True, serial=True)
     sw.pop("prog", None)
     sw["span"] = 0
