@@ -177,6 +177,18 @@ class AngleCompilerTests(unittest.TestCase):
         np.testing.assert_array_equal(banks[1][0], np.arange(1, 153, 2))
         self.assertEqual([bank[3] for bank in banks], [76, 75])
 
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_paired_rank_reduction_uses_a_low_parity_in_one_product(self):
+        addresses = np.arange(16)
+        low_or = (addresses & 3) != 0
+        words = (low_or & ((addresses & 4) != 0)).astype(int)[:, None]
+        (circuit,) = build_angle_k_family(words, 1, 1, method="paired", low_bits=2)
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 3)
+        recovered, _, _ = recover_words_from_circuits(
+            [circuit], num_vectors=16, num_angles=1, seed=8
+        )
+        np.testing.assert_array_equal(recovered, words)
+
     def test_default_uses_paired_when_it_fits_and_qroam_when_it_does_not(self):
         words = np.random.default_rng(6).integers(0, 128, size=(9, 5))
         (default,) = build_angle_k_family(words, 7, 5)

@@ -392,7 +392,7 @@ def _paired_plan(addresses, word_bits, low_bits):
 
 
 def _paired_products(cross, high_count):
-    """Return shared products grouped by one or two low monomials."""
+    """Return products with one or two low-side parities and an output mask."""
     high_mask = (1 << high_count) - 1
     low_count = len(cross[0])
 
@@ -403,7 +403,7 @@ def _paired_products(cross, high_count):
         jobs = []
         for (j, k), rows in groups.items():
             for fanout, pattern in _rank_terms(rows):
-                jobs.append((j + 1, k + 1, pattern & high_mask,
+                jobs.append((1 << (j + 1), 1 << (k + 1), pattern & high_mask,
                              pattern >> high_count, fanout))
         return jobs
 
@@ -435,7 +435,44 @@ def _paired_products(cross, high_count):
                    for k in rest for cost, keys in [match(mask ^ (1 << k))])
 
     cost, keys = match((2 << low_count) - 1)
-    return reduce_groups({key: pairs[key] for key in keys}) if cost < len(sparse) else sparse
+    best = reduce_groups({key: pairs[key] for key in keys}) if cost < len(sparse) else sparse
+    return min(best, _greedy_paired_products(cross), key=len)
+
+
+def _greedy_paired_products(cross):
+    """Reduce each output's bilinear rank, then try cheaper XOR row operations."""
+    def terms(rows):
+        return [(l << 1, h) for l, h in _rank_terms(rows)]
+
+    rows = cross.copy()
+    decompositions = [terms(row) for row in rows]
+    outputs = [1 << m for m in range(len(rows))]
+    costs = [(len(parts) + 1) // 2 for parts in decompositions]
+    changed = True
+    while changed:
+        changed = False
+        for m in range(len(rows)):
+            if not costs[m]:
+                continue
+            for n in range(len(rows)):
+                if m == n or not costs[n]:
+                    continue
+                trial = [a ^ b for a, b in zip(rows[m], rows[n])]
+                parts = terms(trial)
+                cost = (len(parts) + 1) // 2
+                if cost < costs[m]:
+                    rows[m], decompositions[m], costs[m] = trial, parts, cost
+                    outputs[n] ^= outputs[m]
+                    changed = True
+
+    products = {}
+    for parts, fanout in zip(decompositions, outputs):
+        for i in range(0, len(parts), 2):
+            j, p = parts[i]
+            k, q = parts[i + 1] if i + 1 < len(parts) else (0, 0)
+            key = (j, k, p, q)
+            products[key] = products.get(key, 0) ^ fanout
+    return [(*key, fanout) for key, fanout in products.items() if fanout]
 
 
 def _compile_paired(delta, brot, plan):
@@ -511,15 +548,19 @@ def _compile_paired(delta, brot, plan):
         for j, k, p, q, fanout in _paired_products([values[1:] for values in bit_tables], size):
             outputs = list(_set_bits(fanout))
             if p and q:
-                a_wires = high_wires(p) + [low[k]]
-                b_wires = high_wires(q) + [low[j]]
+                a_wires = high_wires(p) + [low[l] for l in _set_bits(k)]
+                b_wires = high_wires(q) + [low[l] for l in _set_bits(j)]
                 # Cancel the two same-side products on precisely the same outputs.
+                low_product = 0
+                for l in _set_bits(j):
+                    for r in _set_bits(k):
+                        low_product ^= 1 << (l | r)
                 for m in outputs:
                     high_corrections[m] ^= p & q
-                    low_corrections[m] ^= 1 << (j | k)
+                    low_corrections[m] ^= low_product
             else:
                 a_wires = high_wires(p or q)
-                b_wires = [low[j if p else k]]
+                b_wires = [low[l] for l in _set_bits(j if p else k)]
             a = a_wires[0] if len(a_wires) == 1 else tmp_a
             b = b_wires[0] if len(b_wires) == 1 else tmp_b
             if a is tmp_a:
