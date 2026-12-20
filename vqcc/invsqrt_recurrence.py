@@ -131,11 +131,13 @@ def forward_carries(tape, src, dst, carry):
     return steps, carry
 
 
-def add_segmented(tape, src, dst, carry, size):
+def add_segmented(tape, src, dst, carry, sizes):
     boundaries = []
-    for start in range(0, len(dst), size):
-        end = min(start + size, len(dst))
+    start = 0
+    for size in sizes:
+        end = start + size
         x, y = src[start:end], dst[start:end]
+        start = end
         if end == len(dst):
             add(tape, x, y, carry)
             break
@@ -186,10 +188,15 @@ def add_under_budget(tape, src, dst, carry=False):
     if best.wires > limit:
         src = [*src, *([False] * max(0, len(dst) - len(src)))]
         for size in range(2, len(dst)):
-            trial = trial_tape(tape)
-            add_segmented(trial, src, dst, carry, size)
-            if arithmetic_cost(trial, limit) < arithmetic_cost(best, limit):
-                best = trial
+            for first in range(1, size + 1):
+                count, extra = divmod(len(dst) - first, size)
+                sizes = [first, *([size] * count)]
+                if extra:
+                    sizes.append(extra)
+                trial = trial_tape(tape)
+                add_segmented(trial, src, dst, carry, sizes)
+                if arithmetic_cost(trial, limit) < arithmetic_cost(best, limit):
+                    best = trial
     accept_trial(tape, best)
 
 
@@ -635,7 +642,7 @@ def wrap_phase(tape, word, flags, angles):
 def arithmetic():
     tape = Tape(22, 40)
     flags, root, digits = reciprocal_coordinates(tape, list(range(tape.width)), clear_remainder=True)
-    tape.budget = 51
+    tape.budget = 50
     numerator = higher_order(tape, digits)
     word = main_division(tape, numerator, root)
     return tape, word, flags
