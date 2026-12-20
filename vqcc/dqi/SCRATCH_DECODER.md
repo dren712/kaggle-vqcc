@@ -111,3 +111,48 @@ the original syndrome is recovered, before projecting a full cost.
 After a complete key-equation stage passes, integrate coherent root
 values, phase application and restoration, then run both official
 salts on the assembled circuit.
+
+## Root-value and phase milestone
+
+Compute a value polynomial `V = Omega / Lambda' mod Lambda` once,
+rather than performing a field division at every Chien site. The
+locator for a valid syndrome has distinct roots, so the derivative is
+invertible modulo the locator. At each root, `V` evaluates to the
+amplitude expected by the verifier. `scratch_root_values.py` checks
+this route in scalar arithmetic and emits a reversible monic
+polynomial-division block: the quotient occupies the cleared leading
+slots, and division is reversed without storing a second dividend.
+This block has a public degree and does not yet implement the
+data-dependent Euclidean chain.
+
+`emit_value_phase_sweep` takes the locator and value coefficients,
+uses the locator's constant-term word temporarily for the site
+evaluation, and computes the mask parity directly from the rotated
+value coefficients. It needs 11 clean scratch qubits, including the
+parity target. Its HMR/CZ cleanup does not repeat the root-test
+Toffolis; a final CNOT-only map restores both polynomial banks.
+Kickmix measured 863 wires and 11 Toffolis per site in the degree-35
+layout. Emitting all 4,095 sites in that layout produced 24,946,741
+instructions, 350,421,803 KMX bytes, and 45,045 Toffolis. The 863-wire
+measurement is for this phase stage, not a full circuit; the stage
+does not retain a separate copy of the syndrome.
+
+On the same 256 input samples, direct scalar value interpolation
+scheduled 3,372.01 field products and 17.79 field inverses on average.
+Charging 42 Toffolis per scheduled product and ignoring inversions,
+reversible storage and restoration gives this partial budget:
+
+| Partial schedule at the phase stage's width (863 qubits) | Projected mean Toffolis | Projected cost / apex |
+| --- | ---: | ---: |
+| Direct in-place key-equation pricing and root phase | 247,056 | 0.71873× |
+| Above plus direct scalar value interpolation | 388,680 | 1.13074× |
+
+The second row prices a particular schedule, not a lower bound.
+Expanding that schedule directly would miss even the relaxed
+below-apex milestone before global restoration. For the next
+interpolation design, write `Lambda=A^2+z B^2`, so `Lambda'=B^2`.
+A half-degree Bezout relation `u A+v B=1` gives
+`(v^2+z u^2) B^2 = 1 mod Lambda`. This avoids a full-degree
+Euclidean solve; bulk products can also use field evaluation and
+interpolation instead of coefficient-pair multiplication. Both
+changes still need a reversible storage and cleanup schedule.

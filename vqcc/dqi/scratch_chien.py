@@ -50,6 +50,26 @@ def scale_network(factor):
     return tuple(reversed(operations))
 
 
+def _phase_if_zero(emit, evaluation, ladder, parity, outcome):
+    for q in evaluation:
+        emit(f"X q{q}")
+    pairs = list(zip((evaluation[0], *ladder[:-1]), evaluation[1:-1], ladder, strict=True))
+    for a, b, target in pairs:
+        emit(f"CCX q{a} q{b} q{target}")
+    emit(f"CCZ q{ladder[-1]} q{evaluation[-1]} q{parity}")
+    for a, b, target in reversed(pairs):
+        emit(f"HMR q{target} b{outcome}")
+        emit(f"CZ q{a} q{b} if b{outcome}")
+    for q in evaluation:
+        emit(f"X q{q}")
+
+
+def _rotate(emit, coefficients, steps):
+    for i, word in enumerate(coefficients):
+        for op, a, b in scale_network(alpha_power(i * steps)):
+            emit(f"{op} q{word[a]} q{word[b]}")
+
+
 def emit_chien_step(stream, coefficients, value, masks, evaluation, ladder, parity, outcome):
     """Phase a supplied value at the current root and advance the scaled locator.
 
@@ -78,23 +98,54 @@ def emit_chien_step(stream, coefficients, value, masks, evaluation, ladder, pari
             emit(f"CX q{q} q{parity} if b{b}")
 
     add_coefficients()
-    for q in evaluation:
-        emit(f"X q{q}")
     add_mask_parity()
-
-    pairs = list(zip((evaluation[0], *ladder[:-1]), evaluation[1:-1], ladder, strict=True))
-    for a, b, target in pairs:
-        emit(f"CCX q{a} q{b} q{target}")
-    emit(f"CCZ q{ladder[-1]} q{evaluation[-1]} q{parity}")
-    for a, b, target in reversed(pairs):
-        emit(f"HMR q{target} b{outcome}")
-        emit(f"CZ q{a} q{b} if b{outcome}")
+    _phase_if_zero(emit, evaluation, ladder, parity, outcome)
     emit(f"BIT_STORE0 b{outcome}")
-
     add_mask_parity()
-    for q in evaluation:
-        emit(f"X q{q}")
     add_coefficients()
-    for i, word in enumerate(coefficients):
-        for op, a, b in scale_network(alpha_power(-i)):
-            emit(f"{op} q{word[a]} q{word[b]}")
+    _rotate(emit, coefficients, -1)
+
+
+def emit_value_phase_sweep(stream, locator, values, masks_by_site, ladder, parity, outcome):
+    """Phase values(alpha^-j) at locator roots and restore both coefficient banks.
+
+    The first site is j=0. The ladder and parity enter clean and leave clean.
+    The classical outcome bit must be disjoint from all the mask bits.
+    """
+    if not locator or len(ladder) != WIDTH - 2:
+        raise ValueError("Invalid root sweep registers")
+    words = (*locator, *values)
+    wires = [q for word in words for q in word] + [*ladder, parity]
+    if any(len(word) != WIDTH for word in words) or len(wires) != len(set(wires)):
+        raise ValueError("Root sweep needs disjoint field words and scratch")
+
+    def emit(line):
+        stream.write((line + "\n").encode("ascii"))
+
+    def add_locator():
+        for word in locator[1:]:
+            for source, target in zip(word, locator[0], strict=True):
+                emit(f"CX q{source} q{target}")
+
+    def add_value_parity(masks):
+        for word in values:
+            for q, b in zip(word, masks, strict=True):
+                emit(f"CX q{q} q{parity} if b{b}")
+
+    steps = 0
+    for masks in masks_by_site:
+        if len(masks) != WIDTH or outcome in masks:
+            raise ValueError("Invalid root sweep masks")
+        if steps:
+            _rotate(emit, locator, -1)
+            _rotate(emit, values, -1)
+        add_locator()
+        add_value_parity(masks)
+        _phase_if_zero(emit, locator[0], ladder, parity, outcome)
+        add_value_parity(masks)
+        add_locator()
+        steps += 1
+    if steps:
+        emit(f"BIT_STORE0 b{outcome}")
+        _rotate(emit, locator, steps - 1)
+        _rotate(emit, values, steps - 1)
