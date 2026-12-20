@@ -1,10 +1,12 @@
 import json
 import os
 import shutil
+import site
 import subprocess
 import sys
 from pathlib import Path
 
+from derive_m9 import isolated_command
 
 POOLS = {
     "q18": "q17,w20,w21,w22,w23,w24,w25",
@@ -90,10 +92,14 @@ def main(out):
                S5LEND="1", R41_XT="MAIN", C1ADD="1", C1PRED="ctop", C1UNDO="1", C1MIX="1",
                C1CCZ="1", C1MIXBEST="1", FCGEN="7,3,0;9,3,1", R41_XC="DIV1", FXACCCAP="30",
                R55_NET=str(out / "router.json"), I39_CAPS="MAIN=40,MAIN2=40")
+    if site.ENABLE_USER_SITE:
+        env["PYTHONUSERBASE"] = site.getuserbase()
+    else:
+        env["PYTHONNOUSERSITE"] = "1"
 
     def run(path, *args, isolated=False):
-        subprocess.run([sys.executable, *(["-I"] if isolated else []), str(path), *map(str, args)],
-                       env=env, check=True)
+        command = isolated_command(path, *args) if isolated else [sys.executable, str(path), *map(str, args)]
+        subprocess.run(command, env=env, check=True)
 
     run(source / "invsqrt_fc_narrow.py", "r32cache")
     run(here, source, tools, recipe, out, "configure")

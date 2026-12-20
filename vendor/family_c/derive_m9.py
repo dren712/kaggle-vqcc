@@ -1,9 +1,22 @@
 import json
 import os
 import re
+import site
 import subprocess
 import sys
 from pathlib import Path
+
+
+def isolated_command(path, *args):
+    user_site = site.getusersitepackages() if site.ENABLE_USER_SITE else ""
+    bootstrap = (
+        "import runpy, site, sys; "
+        "user_site = sys.argv.pop(1); "
+        "user_site and site.addsitedir(user_site); "
+        "sys.argv.pop(0); "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    return [sys.executable, "-I", "-c", bootstrap, user_site, str(path), *map(str, args)]
 
 
 def main(out, tools, spec, source, angles, config):
@@ -19,8 +32,8 @@ def main(out, tools, spec, source, angles, config):
         cfg_file.write_text(json.dumps(cfg))
         env = dict(os.environ, FC18_M9DBG="1")
         with (out / f"emit-{i}.log").open("w") as log:
-            subprocess.run([sys.executable, "-I", str(tools / "r64_inv_stack_xcrun.py"), "emit",
-                            str(source), str(out / f"emit-{i}"), str(angles), str(cfg_file)],
+            subprocess.run(isolated_command(tools / "r64_inv_stack_xcrun.py", "emit",
+                            source, out / f"emit-{i}", angles, cfg_file),
                            env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
     top, d, v, t = re.findall(
         r"FC18-M9 wires: top (\d+) t8 \d+ d (\d+) v (\[[^]]*\]) tgt (\[[^]]*\])",
@@ -29,12 +42,11 @@ def main(out, tools, spec, source, angles, config):
     roles = {f"v{i}": wire for i, wire in enumerate(json.loads(v)[:7])}
     roles["d"] = int(d)
     roles.update({f"t{i}": wire for i, wire in enumerate(json.loads(t)[:8])})
-    subprocess.run([sys.executable, "-I", str(spec), str(tools),
-                    *(str(out / f"emit-{i}" / "invsqrt.kmx") for i in range(2)),
-                    top, json.dumps(roles), str(out / "spec.json")], check=True)
-    subprocess.run([sys.executable, "-I", str(tools / "invsqrt_fc_s18m9q.py"), str(out / "spec.json"),
+    subprocess.run(isolated_command(spec, tools, *(out / f"emit-{i}" / "invsqrt.kmx" for i in range(2)),
+                    top, json.dumps(roles), out / "spec.json"), check=True)
+    subprocess.run(isolated_command(tools / "invsqrt_fc_s18m9q.py", out / "spec.json",
                     "v4^d", "v4^v5^t7^d^1", "v3^v4", ",".join(f"{r}={r}" for r in roles),
-                    str(out / "device.json")], check=True)
+                    out / "device.json"), check=True)
     cfg["_fc18m9"] = str(out / "device.json")
     (out / "cfg.json").write_text(json.dumps(cfg))
 
