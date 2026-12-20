@@ -230,6 +230,24 @@ python -m vqcc.dfthcsos_circuits sparse/dfthcsos/submission.npz sparse/dfthcsos 
 python -m vqcc.verify_all sparse --tasks dfthcsos
 ```
 
+### Lower-precision sparse fallback
+
+Rounding the same continuous fit at `brot=13` and recomputing the
+one-body eigenvectors from the decoded leaves passed at `J=8` using
+PR #3 head `2a44f6d`. The official verifier ran 209,664 shots and
+reported error₁ = 1.711515 mHa, error₂ = 19.528434 mHa,
+λ_eff = 53.933982, 76,316 total Toffolis and 799 total qubits. The
+cost was **3,288,704,606.989155**, 12.3% below the 14-bit result.
+At 12 bits, direct rounding failed even before circuit compilation
+(error₂ = 23.171968 mHa).
+
+To rebuild, use the preceding commands with the archive
+`results/dfthcsos_r16_b200_c45_sparse_b13_submission.npz` and
+`--brot 13 --batch-size 8`. The archive SHA-256 is
+`a19e69a41ffe242f349b2b9e9779ec000148f5f8d8cb3e598e051cd383c811b9`;
+the verifier digest is
+`d09a70a63203a89967a6cff7f8deef0adc80b6a3a3d9fbd809eddfebec88b2ff`.
+
 ### Seven-bit fitting experiment
 
 Warm-starting from the 6,000-step sparse `(9,127,45)` row (seed 0,
