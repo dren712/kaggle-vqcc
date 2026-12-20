@@ -15,14 +15,41 @@ from vqcc.dfthcsos_factorize import (
     gram_loss,
     initialize_block,
     optimize_offsets,
+    orbital_tree,
     polish_offsets,
     rank_one_pivots,
     ridge_offsets,
     spectral_target,
+    vector_angles,
 )
 
 
 class FactorizationTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
+    def test_tree_decoder_and_quantized_fit_match_verifier(self):
+        import torch
+        from data.verifiers.dfthcsos.scoreinfra.dfthc_math import reconstruct_u_vectors
+        from vqcc.dfthcsos_torch import angle_paths, decode_angles, fit_angle_words
+
+        u = np.array([[[0.2, -0.1, 0.9, 0.3], [0.2, 0.2, 0.7, -0.5]]])
+        u /= np.linalg.norm(u, axis=-1, keepdims=True)
+        w = np.ones((1, 2, 1))
+        edges = orbital_tree(u, w)
+        rows = u[0]
+        angles = vector_angles(rows, edges)
+        paths = torch.as_tensor(angle_paths(edges))
+        np.testing.assert_allclose(decode_angles(torch.as_tensor(angles), paths), rows)
+
+        reference = dictionary(rows).sum(axis=0)[:, None]
+        kwargs = dict(device="cpu")
+        words, weights = fit_angle_words(u, w, reference, edges, 7, 0, 6, **kwargs)
+        again, again_weights = fit_angle_words(u, w, reference, edges, 7, 0, 6, **kwargs)
+        np.testing.assert_array_equal(words, again)
+        np.testing.assert_array_equal(weights, again_weights)
+        decoded = decode_angles(torch.as_tensor(words * (np.pi / 64)), paths)
+        np.testing.assert_allclose(decoded, reconstruct_u_vectors(words / 64, edges), atol=1e-14)
+        self.assertTrue(np.all((words >= 0) & (words < 128)))
+
     def test_lcu_gauge_reduces_norm_without_changing_hamiltonian(self):
         from vqcc.dfthcsos_gauge import minimize_lcu_gauge
 

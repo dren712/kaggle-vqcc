@@ -12,6 +12,7 @@ float64 and do not include angular quantization.
 | 9 | 127 | 45 | 0 | 2000 | 0 | warm from 3000-step row | 3.895500 | 53.865432 | 42.925064 | 94.858068 |
 | 9 | 127 | 45 | 0 | 7000 | 0 | warm from 2000-step row, sparsity 0 | 3.895500 | 42.925064 | 32.271411 | 104.853871 |
 | 9 | 127 | 45 | 0 | 6000 | 0 | warm from 2000-step row, sparsity 1e-5 | 3.895500 | 42.925064 | 32.444156 | 53.202072 |
+| 9 | 127 | 45 | 0 | 12000 | 0 | warm from 6000-step row, sparsity 3e-6 | 3.895500 | 32.444156 | 25.121324 | 51.752035 |
 | 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
 | 9 | 192 | 50 | 0 | 3000 | 400 | spectral | 2.296247 | 958.300160 | 32.475180 | 104.599175 |
 | 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
@@ -192,3 +193,28 @@ The verifier submission digest for this compiler is
 `1b9805234b2417e2e629dc82e6ccde74756c28ae92336c74029a813659ece962`.
 The 21,090-Toffoli apex comparison above is historical, not a measurement
 of this updated compiler.
+
+Using the same compiler and archive with `--batch-size 7` instead of 3
+passed over 209,664 shots with 72,138 ANGLE Toffolis, 83,474 total
+Toffolis, and 800 total qubits. The cost was **5,478,410,066.780601**,
+1.37% below the `J=3` result; the fit metrics are unchanged.
+The verifier digest was
+`4539eced7e897186c74b4dff954acb54a52d50a7fa56c85026a1e69e3fcb1f58`.
+
+### Seven-bit fitting experiment
+
+Warm-starting from the 6,000-step sparse `(9,127,45)` row (seed 0,
+42.925064 mHa at the start of that row; 32.444156 mHa and λ_eff 53.202072
+at the end), we tried 200 L-BFGS iterations with sparsity `3e-6`, an
+orbital-affinity tree derived from our own leaves and weights, and
+6,500 annealed straight-through Adam steps on the 7-bit grid.
+The continuous stage reached 31.963384 mHa; the final refitted 7-bit
+words gave error₁ = 147.235480 mHa, error₂ = 298.355066 mHa and
+λ_eff = 96.448319. The word metrics failed accuracy, so no circuit cost
+was assigned. The reported λ_eff is for the quantized fit.
+
+```bash
+python -m vqcc.dfthcsos_factorize qat7.npz --backend cuda --tree affinity \
+  --brot 7 --quantization-steps 6500 --r 9 --b 127 --c 45 --iters 200 \
+  --seed 0 --sparsity 3e-6 --initial-factors sparse-6000.npz
+```

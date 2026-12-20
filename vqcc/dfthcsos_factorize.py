@@ -203,16 +203,33 @@ def balanced_tree(n):
     return np.array([((i - 1) // 2, i) for i in range(1, n)], dtype=np.int64).reshape(-1, 2)
 
 
-def encode_vectors(vectors, edges, brot):
+def orbital_tree(u, w):
+    n = u.shape[-1]
+    magnitudes = u.reshape(-1, n)**2
+    weight = np.sum(w**2, axis=-1).ravel()
+    affinity = magnitudes.T @ (magnitudes * weight[:, None])
+    order = [0]
+    remaining = list(range(1, n))
+    for parent, _ in balanced_tree(n):
+        child = int(np.argmax(affinity[order[parent], remaining]))
+        order.append(remaining.pop(child))
+    return np.asarray(order)[balanced_tree(n)]
+
+
+def vector_angles(vectors, edges):
     v = np.array(vectors, dtype=float, copy=True)
-    words = np.empty((len(v), len(edges)), dtype=np.int64)
+    angles = np.empty((len(v), len(edges)))
     for k in reversed(range(len(edges))):
         p, q = edges[k]
         a, b = v[:, p], v[:, q]
-        theta = np.arctan2(b, a)
-        words[:, k] = np.rint(theta * (1 << (brot - 1)) / np.pi).astype(np.int64) % (1 << brot)
+        angles[:, k] = np.arctan2(b, a)
         v[:, p] = np.hypot(a, b)
-    return words
+    return angles
+
+
+def encode_vectors(vectors, edges, brot):
+    angles = vector_angles(vectors, edges)
+    return np.rint(angles * (1 << (brot - 1)) / np.pi).astype(np.int64) % (1 << brot)
 
 
 def optimize_offsets(h_base, x, w, gap_base, gap_minimum, initial=None):
@@ -588,7 +605,8 @@ def error_and_h(target, u, w, h_packed, offsets, n):
 
 
 def factorize(r, b, c, brot, iterations, ridge, sparsity, seed, *, backend=None,
-              adam_iterations=0, continuous_only=False, initial_factors=None):
+              adam_iterations=0, continuous_only=False, initial_factors=None,
+              quantization_steps=0, tree="balanced"):
     from dfthcsos.scoreinfra import dfthc_math as math
     from dfthcsos.scoreinfra import reference
     from dfthcsos.verify import E_GAP_FLOOR, SubmissionInputs, evaluate_words
@@ -663,8 +681,15 @@ def factorize(r, b, c, brot, iterations, ridge, sparsity, seed, *, backend=None,
         gap_base - 2 * values[values < 0].sum() + 0.5 * np.vdot(offsets, offsets)
     )
 
-    edges = balanced_tree(n)
-    two_body_words = encode_vectors(u.reshape(-1, n), edges, brot)
+    edges = orbital_tree(u, w) if tree == "affinity" else balanced_tree(n)
+    if quantization_steps:
+        from vqcc.dfthcsos_torch import fit_angle_words
+
+        two_body_words, w = fit_angle_words(
+            u, w, reference_factor, edges, brot, sparsity, quantization_steps, device=backend,
+        )
+    else:
+        two_body_words = encode_vectors(u.reshape(-1, n), edges, brot)
     decoded = math.reconstruct_u_vectors(two_body_words / (1 << (brot - 1)), edges)
     decoded = decoded.reshape(r, b, n)
     decoded /= np.linalg.norm(decoded, axis=-1, keepdims=True)
@@ -714,6 +739,9 @@ def main():
     parser.add_argument("--adam-iterations", type=int, default=0,
                         help="optional PyTorch Adam steps before L-BFGS")
     parser.add_argument("--initial-factors", type=Path, help="warm-start NPZ with matching U and W")
+    parser.add_argument("--tree", choices=("balanced", "affinity"), default="balanced")
+    parser.add_argument("--quantization-steps", type=int, default=0,
+                        help="Adam steps with straight-through angles before the fixed-word refit")
     parser.add_argument("--continuous-only", action="store_true",
                         help="write continuous factors and skip angle quantization")
     parser.add_argument("--emit-circuits", action="store_true", help="write a submission directory")
@@ -728,6 +756,9 @@ def main():
         parser.error("sparsity must be finite and non-negative; seed must be non-negative")
     if args.adam_iterations < 0 or (args.adam_iterations and args.backend == "numpy"):
         parser.error("adam-iterations must be non-negative and requires a PyTorch backend")
+    if args.quantization_steps < 0 or (args.quantization_steps and
+                                       (args.backend == "numpy" or args.continuous_only)):
+        parser.error("quantization-steps must be non-negative and requires a quantized PyTorch fit")
     if args.continuous_only and args.emit_circuits:
         parser.error("--continuous-only cannot emit circuits")
     if not args.emit_circuits and (args.batch_size is not None or args.block_size is not None):
@@ -750,6 +781,7 @@ def main():
         backend=None if args.backend == "numpy" else args.backend,
         adam_iterations=args.adam_iterations, continuous_only=args.continuous_only,
         initial_factors=args.initial_factors,
+        quantization_steps=args.quantization_steps, tree=args.tree,
     )
     if args.emit_circuits:
         write_angle_k_family(

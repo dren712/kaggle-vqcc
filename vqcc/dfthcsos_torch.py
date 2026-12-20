@@ -5,7 +5,102 @@ import os
 import numpy as np
 import torch
 
-from vqcc.dfthcsos_factorize import ABS_EPS, symmetric_pairs
+from vqcc.dfthcsos_factorize import ABS_EPS, symmetric_pairs, vector_angles
+
+
+def angle_paths(edges):
+    paths = [[] for _ in range(len(edges) + 1)]
+    for k, (parent, child) in enumerate(edges):
+        paths[child] = [*paths[parent], 2 * k + 1]
+        paths[parent].append(2 * k)
+    width = max(1, max(map(len, paths)))
+    return np.array([path + [2 * len(edges)] * (width - len(path)) for path in paths])
+
+
+def decode_angles(angles, paths):
+    terms = torch.stack((angles.cos(), angles.sin()), dim=-1).flatten(-2)
+    terms = torch.cat((terms, angles.new_ones((*angles.shape[:-1], 1))), dim=-1)
+    rows = torch.ones_like(terms[..., paths[:, 0]])
+    for column in paths.T:
+        rows = rows * terms[..., column]
+    return rows
+
+
+def _gram_objective(x, basis, diagonal, weights, sparsity):
+    projected = x @ basis
+    perp = x - projected @ basis.T
+    gram_projected = projected @ projected.T
+    gram_perp = perp @ perp.T
+    residual = projected.T @ projected - diagonal
+    loss = residual.square().sum() + 2 * (gram_projected * gram_perp).sum()
+    loss = loss + gram_perp.square().sum()
+    if sparsity:
+        l1 = (weights.square() + ABS_EPS).sqrt().sum(dim=1)
+        l1 = l1 + (weights.sum(dim=1).square() + ABS_EPS).sqrt()
+        loss = loss + (0.25 * sparsity) * l1.square().sum()
+    return loss
+
+
+def fit_angle_words(u, w, reference_factor, edges, brot, sparsity, steps, *, device):
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        return _fit_angle_words(u, w, reference_factor, edges, brot, sparsity, steps, device)
+    finally:
+        torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
+
+
+def _fit_angle_words(u, w, reference_factor, edges, brot, sparsity, steps, device):
+    def tensor(a):
+        return torch.as_tensor(a, dtype=torch.float32, device=device)
+
+    r, b, n = u.shape
+    step = np.pi / (1 << (brot - 1))
+    p, q, scale = symmetric_pairs(n)
+    p, q = (torch.as_tensor(i, device=device) for i in (p, q))
+    scale = tensor(scale)
+    values = np.sum(reference_factor**2, axis=0)
+    basis = tensor(np.ascontiguousarray(reference_factor / np.sqrt(values)))
+    diagonal = torch.diag(tensor(values))
+    paths = torch.as_tensor(angle_paths(edges), device=device)
+    angles = torch.nn.Parameter(tensor(vector_angles(u.reshape(-1, n), edges)))
+    weights = torch.nn.Parameter(tensor(w).clone(memory_format=torch.contiguous_format))
+
+    def objective(mix):
+        snapped = (angles / step).round() * step
+        forward = angles + mix * (snapped - angles).detach()
+        rows = decode_angles(forward, paths).reshape(r, b, n)
+        phi = rows[..., p] * rows[..., q] * scale
+        x = (weights.transpose(-1, -2) @ phi).reshape(r * w.shape[-1], -1)
+        return _gram_objective(x, basis, diagonal, weights, sparsity)
+
+    optimizer = torch.optim.Adam([
+        {"params": [angles], "lr": min(step / 8, 0.003)},
+        {"params": [weights], "lr": 0.0005},
+    ])
+    anneal = max(1, steps // 3)
+    with torch.no_grad():
+        best = (angles.clone(), weights.clone())
+        best_loss = objective(1).item()
+    for i in range(steps):
+        mix = min(1, (i + 1) / anneal)
+        optimizer.zero_grad()
+        loss = objective(mix)
+        loss.backward()
+        if mix == 1 and loss.item() < best_loss:
+            best_loss = loss.item()
+            with torch.no_grad():
+                best = (angles.clone(), weights.clone())
+        optimizer.step()
+    with torch.no_grad():
+        if objective(1).item() < best_loss:
+            best = (angles, weights)
+        words = (best[0] / step).round().to(torch.int64) % (1 << brot)
+        return words.cpu().numpy(), best[1].double().cpu().numpy()
 
 
 def fit_gram(u, w, reference_factor, sparsity, iterations, *, device, seed,
@@ -50,17 +145,7 @@ def _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterati
         weights = weight_params * weight_scale
         phi = rows[..., p] * rows[..., q] * scale
         x = (weights.transpose(-1, -2) @ phi).reshape(r * c, -1)
-        projected = x @ basis
-        perp = x - projected @ basis.T
-        gram_projected = projected @ projected.T
-        gram_perp = perp @ perp.T
-        residual = projected.T @ projected - diagonal
-        loss = residual.square().sum() + 2 * (gram_projected * gram_perp).sum()
-        loss = loss + gram_perp.square().sum()
-        if sparsity:
-            l1 = (weights.square() + ABS_EPS).sqrt().sum(dim=1)
-            l1 = l1 + (weights.sum(dim=1).square() + ABS_EPS).sqrt()
-            loss = loss + (0.25 * sparsity) * l1.square().sum()
+        loss = _gram_objective(x, basis, diagonal, weights, sparsity)
         loss.backward()
         return loss
 
