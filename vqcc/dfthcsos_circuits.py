@@ -813,6 +813,46 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False, previous=No
     return builder.finish_circuit()
 
 
+def canonical_angle_gauge(angle_words, tree_edges, brot):
+    """Return an equivalent angle table whose words all have a clear top bit.
+
+    Adding pi to a Givens angle negates the pair it writes. That sign is
+    absorbed by the preceding rotation on the same parent (theta -> pi - theta)
+    or, for a parent's first rotation, by the one that created the parent
+    (theta -> -theta); at the root it negates the whole vector, which the
+    factorization only uses through outer products. Sweeping from the last
+    angle to the first therefore clears every top bit, leaving one constant
+    zero output per word for the loaders.
+    """
+    table = np.asarray(angle_words)
+    words = table.astype(np.int64)
+    edges = np.asarray(tree_edges)
+    brot = index(brot)
+    if table.ndim != 2 or not np.issubdtype(table.dtype, np.integer):
+        raise ValueError("angle_words must be a 2-D integer array")
+    if edges.shape != (words.shape[1], 2):
+        raise ValueError("tree_edges must have shape (num_angles, 2)")
+    if words.size and (int(words.min()) < 0 or int(words.max()) >= 1 << brot):
+        raise ValueError("angle_words contains values outside the brot-bit range")
+    half, mask = 1 << (brot - 1), (1 << brot) - 1
+    last, created, previous = {}, {}, []
+    for k, (parent, child) in enumerate(edges.tolist()):
+        if parent in last:
+            previous.append((last[parent], half))
+        elif parent in created:
+            previous.append((created[parent], 0))
+        else:
+            previous.append(None)
+        last[parent] = created[child] = k
+    for k in reversed(range(words.shape[1])):
+        rows = words[:, k] >= half
+        words[rows, k] -= half
+        if previous[k] is not None:
+            j, offset = previous[k]
+            words[rows, j] = (offset - words[rows, j]) & mask
+    return words.astype(table.dtype)
+
+
 def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, method=None,
                          low_bits=None):
     """Return the padded XOR-delta circuit family for an integer angle table.
@@ -908,15 +948,29 @@ def main():
                                              "paired-legal"),
                         help="default: paired, with QROAM fallback when the bank does not fit")
     parser.add_argument("--low-bits", type=int, choices=(2, 3, 4))
+    parser.add_argument("--canonical-gauge", action="store_true",
+                        help="clear every word's top bit using tree_edges from the input .npz, "
+                             "and write the regauged table to DIRECTORY/submission.npz")
     args = parser.parse_args()
     words = np.load(args.input, allow_pickle=False)
+    arrays = None
     if isinstance(words, np.lib.npyio.NpzFile):
         with words as archive:
+            if args.canonical_gauge:
+                arrays = dict(archive)
             words = archive["angle_words"]
+    if args.canonical_gauge:
+        if arrays is None or "tree_edges" not in arrays:
+            parser.error("--canonical-gauge needs an .npz input with tree_edges")
+        if (args.directory / "submission.npz").exists():
+            parser.error(f"submission file already exists: {args.directory / 'submission.npz'}")
+        words = canonical_angle_gauge(words, arrays["tree_edges"], args.brot)
     paths = write_angle_k_family(
         words, args.brot, args.batch_size, args.directory, block_size=args.block_size,
         method=args.method, low_bits=args.low_bits,
     )
+    if args.canonical_gauge:
+        np.savez(args.directory / "submission.npz", **{**arrays, "angle_words": words})
     print(f"wrote {len(paths)} ANGLE circuits to {args.directory}")
 
 
