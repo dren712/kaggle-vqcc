@@ -23,6 +23,19 @@ kaggle competitions submit -c google-verifiable-quantum-circuit-compilation -f s
 
 Full verification uses 64 shots per x for invsqrt (about 200M shots) and 102,400 shots for DQI.
 
+### Generate a DF-THC submission
+
+```bash
+PYTHONPATH=data/verifiers python -m vqcc.dfthcsos_factorize candidate/dfthcsos --emit-circuits
+python -m vqcc.verify_all candidate --tasks dfthcsos
+```
+
+The generator writes `submission.npz` and `angle_k_*.kmb`; omit
+`--emit-circuits` and pass an NPZ path to write only the factorization.
+It writes the candidate even when the accuracy targets are missed, then
+reports `FAIL` and exits nonzero. The default fit is experimental and is
+not known to pass the verifier or beat the public baseline.
+
 ## Score
 
 Score = geometric mean over tasks of `reference_cost / cost`.
