@@ -270,6 +270,18 @@ class AngleCompilerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "128-qubit"):
             build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="paired-mixed")
 
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_mixed_completes_only_the_invalid_tail_addresses(self):
+        words = np.ones((83, 1), dtype=int)
+        (baseline,) = build_angle_k_family(words, 1, 1, method="paired", low_bits=4)
+        (circuit,) = build_angle_k_family(words, 1, 1, method="paired-mixed", low_bits=4)
+        self.assertLess(circuit.operation_statistics().num_toffoli_like,
+                        baseline.operation_statistics().num_toffoli_like)
+        recovered, _, _ = recover_words_from_circuits(
+            [circuit], num_vectors=len(words), num_angles=1, seed=5
+        )
+        np.testing.assert_array_equal(recovered, words)
+
     def test_default_uses_paired_when_it_fits_and_qroam_when_it_does_not(self):
         words = np.random.default_rng(6).integers(0, 128, size=(9, 5))
         (default,) = build_angle_k_family(words, 7, 5)

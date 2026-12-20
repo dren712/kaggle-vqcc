@@ -552,6 +552,12 @@ def _low_mobius(table):
     return coeff
 
 
+def _complete_low_tail(coeff, length):
+    tail = coeff[-1].copy()
+    tail[length:] = 0
+    return _low_mobius(tail)
+
+
 def _translated_products(table, baseline_table, baseline_products):
     """Try high-dependent low translations that remove coefficient columns."""
     high_count, low_count, word_bits = table.shape
@@ -661,6 +667,15 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False):
         translation = []
         if search_translation:
             shift, bit_tables, products = _translated_products(truth[rows], bit_tables, products)
+            if addresses % low_count:
+                completed = truth[rows]
+                completed[-1] = _complete_low_tail(coeff[rows], addresses % low_count)
+                completed_coeff = _low_mobius(completed).transpose(2, 1, 0)
+                completed_bits = [_bit_rows(values) for values in completed_coeff]
+                completed_products = _paired_products([values[1:] for values in completed_bits], size)
+                candidate = _translated_products(completed, completed_bits, completed_products)
+                if len(candidate[2]) < len(products):
+                    shift, bit_tables, products = candidate
             if shift is not None:
                 for q, mask in zip(selection[:low_bits], _bit_rows(
                         ((shift[None, :] >> np.arange(low_bits)[:, None]) & 1))):
