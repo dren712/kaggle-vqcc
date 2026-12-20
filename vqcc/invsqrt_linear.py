@@ -9,6 +9,7 @@ from vqcc.invsqrt_recurrence import (
     add_under_budget,
     centered_root,
     corrective_division,
+    forward_carries,
     frame,
     kickback,
     normalize,
@@ -58,6 +59,35 @@ def toggle_digit23(tape, root, next_sign, target):
     tape.undo(prepare)
 
 
+def subtract_sign_extended(tape, source, prefix):
+    """Subtract into a signed prefix, creating the high result bits in place."""
+    sign = prefix[-1]
+    frame(tape, False, prefix)
+    steps, carry = forward_carries(tape, source, prefix, False)
+
+    # With a fixed destination bit s, the encoded carry c XOR s propagates
+    # by AND with a XOR s. The next output lane can hold that carry directly.
+    high = [tape.alloc()]
+    xor(tape, carry, high[0])
+    xor(tape, sign, high[0])
+    for a in source[len(prefix):-1]:
+        out = tape.alloc()
+        xor(tape, sign, a)
+        tape.gate("AND", a, high[-1], out)
+        xor(tape, sign, a)
+        xor(tape, a, high[-1])
+        xor(tape, True, high[-1])
+        high.append(out)
+
+    # The divisor's top bit is one, so the last output is the encoded carry.
+    for a, b, c, prepared in reversed(steps):
+        tape.undo(prepared)
+        xor(tape, a, b)
+        xor(tape, c, b)
+    frame(tape, False, prefix)
+    return high
+
+
 def reciprocal_word(tape, root, numerator):
     shift, taper, drop = 13, 10, 2
     bottom = taper + 2
@@ -67,8 +97,7 @@ def reciprocal_word(tape, root, numerator):
 
     # The first subtraction fits in 40 bits; the 2**40 offset cancels modulo 2**40.
     register = [None] * (shift - bottom) + numerator
-    register += allocate(tape, 40 - bottom - len(register), numerator[-1])
-    add_signed(tape, False, divisor, register[26 - bottom:])
+    register += subtract_sign_extended(tape, divisor, register[26 - bottom:])
     digits = {}
     for bit in range(25, bottom - 1, -1):
         offset = bit - bottom
@@ -114,7 +143,7 @@ def reciprocal_word(tape, root, numerator):
 
 
 def arithmetic():
-    tape = Tape(22, 56)
+    tape = Tape(22, 55)
     x = list(range(22))
     flags = normalize(tape, x)
     delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)
