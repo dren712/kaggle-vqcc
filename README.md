@@ -23,6 +23,27 @@ kaggle competitions submit -c google-verifiable-quantum-circuit-compilation -f s
 
 Full verification uses 64 shots per x for invsqrt (about 200M shots) and 102,400 shots for DQI.
 
+### Inverse-square-root generator prototype
+
+The generator computes a fixed-point piecewise quadratic from source, with no
+public circuit files as inputs. It normalizes in radix 4, uses measured carry
+cleanup and reuses carry ancillas between blocks, then applies phase rotations
+to the computed word and reverses the arithmetic.
+
+```bash
+python -m vqcc.invsqrt invsqrt.kmb
+python -m vqcc.invsqrt invsqrt-repeat.kmb
+diff -s invsqrt.kmb invsqrt-repeat.kmb
+bash scripts/verify_invsqrt.sh invsqrt.kmb --batch-size 6132
+```
+
+Two independent generations with Kickmix 0.1 were byte-identical (SHA-256
+`e93dd63c0d63a0d1f9af50e54c93d62772434400f3a46533ca225ddd7e9de821`).
+The official verifier passed on all 3,133,452 inputs with 64 shots per input:
+cost **456,606.45499**, **84 qubits**, **5,164 Toffolis** and **38 rotations**.
+This is **7.595915×** the public target of 60,112.10585, not an improvement over it.
+Use `--shots-per-x 1` for that quicker check; the script defaults to 64 shots per input.
+
 ## Score
 
 Score = geometric mean over tasks of `reference_cost / cost`.
