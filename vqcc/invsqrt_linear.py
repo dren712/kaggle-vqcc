@@ -12,6 +12,7 @@ from vqcc.invsqrt_recurrence import (
     frame,
     kickback,
     normalize,
+    toggle_main_digit,
     xor,
 )
 
@@ -36,17 +37,21 @@ def reciprocal_word(tape, root, numerator):
     divisor = [True, *high]
     width = len(divisor) + 1
 
-    # (2**40 + (numerator << shift)) / d, with two implicit leading signs.
-    register = allocate(tape, shift - bottom) + numerator
-    register += allocate(tape, 25 + width - bottom + 1 - len(register), numerator[-1])
-    xor(tape, True, register[-1])
+    # The first subtraction fits in 40 bits; the 2**40 offset cancels modulo 2**40.
+    register = [None] * (shift - bottom) + numerator
+    register += allocate(tape, 40 - bottom - len(register), numerator[-1])
     add_signed(tape, False, divisor, register[26 - bottom:])
     digits = {}
     for bit in range(25, bottom - 1, -1):
         offset = bit - bottom
+        if bit < shift:
+            register[offset] = tape.alloc()
         sign = False if bit == 25 else register[offset + width]
         add_signed(tape, sign, divisor, register[offset:offset + width])
         digits[bit] = sign
+        if bit == 24:
+            toggle_main_digit(tape, root, register[offset + width - 1], sign)
+            tape.free(sign)
 
     window = register[:width - 1]
     sign = register[width - 1]
@@ -63,6 +68,12 @@ def reciprocal_word(tape, root, numerator):
         add_signed(tape, sign, high[cut + 1:], window[cut + 1:], high[cut])
         digits[bit] = sign
 
+    spare = window[-5]
+    xor(tape, digits[bottom - 1], spare)
+    xor(tape, root[taper - 1], spare)
+    tape.free(spare)
+    digits[24] = tape.alloc()
+    toggle_main_digit(tape, root, digits[23], digits[24])
     word = [window[-1], *(digits[bit] for bit in range(drop, 25))]
     for wire in word:
         xor(tape, True, wire)
@@ -70,20 +81,27 @@ def reciprocal_word(tape, root, numerator):
 
 
 def arithmetic():
-    tape = Tape(22, 62)
+    tape = Tape(22, 57)
     x = list(range(22))
     flags = normalize(tape, x)
     delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)
-    first, _, _ = corrective_division(
+    first, window, tail = corrective_division(
         tape, allocate(tape, 1) + delta + allocate(tape, 1, delta[-1]),
         root, (0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
     )
+    spare = window[-4]
+    xor(tape, tail, spare)
+    xor(tape, root[-2], spare)
+    tape.free(spare)
     # Negate the signed-digit word while converting it to two's complement.
     xor(tape, True, first[0])
-    second, _, _ = corrective_division(
+    second, window, tail = corrective_division(
         tape, allocate(tape, 1, True) + first[::-1] + allocate(tape, 1, first[0]),
         root, (0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
     )
+    spare = window[-2]
+    xor(tape, tail, spare)
+    tape.free(spare)
     for wire in second[1:]:
         xor(tape, True, wire)
     word = reciprocal_word(tape, root, second[::-1])
