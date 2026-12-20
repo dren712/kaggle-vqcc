@@ -824,10 +824,11 @@ def canonical_angle_gauge(angle_words, tree_edges, brot):
     angle to the first therefore clears every top bit, leaving one constant
     zero output per word for the loaders.
     """
-    words = np.array(angle_words)
+    table = np.asarray(angle_words)
+    words = table.astype(np.int64)
     edges = np.asarray(tree_edges)
     brot = index(brot)
-    if words.ndim != 2 or not np.issubdtype(words.dtype, np.integer):
+    if table.ndim != 2 or not np.issubdtype(table.dtype, np.integer):
         raise ValueError("angle_words must be a 2-D integer array")
     if edges.shape != (words.shape[1], 2):
         raise ValueError("tree_edges must have shape (num_angles, 2)")
@@ -849,7 +850,7 @@ def canonical_angle_gauge(angle_words, tree_edges, brot):
         if previous[k] is not None:
             j, offset = previous[k]
             words[rows, j] = (offset - words[rows, j]) & mask
-    return words
+    return words.astype(table.dtype)
 
 
 def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, method=None,
@@ -955,8 +956,9 @@ def main():
     arrays = None
     if isinstance(words, np.lib.npyio.NpzFile):
         with words as archive:
-            arrays = dict(archive)
-        words = arrays["angle_words"]
+            if args.canonical_gauge:
+                arrays = dict(archive)
+            words = archive["angle_words"]
     if args.canonical_gauge:
         if arrays is None or "tree_edges" not in arrays:
             parser.error("--canonical-gauge needs an .npz input with tree_edges")

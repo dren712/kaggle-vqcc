@@ -52,6 +52,12 @@ class AngleCompilerTests(unittest.TestCase):
         np.testing.assert_array_equal(canonical_angle_gauge(gauged, edges, 5), gauged)
         with self.assertRaises(ValueError):
             canonical_angle_gauge(words, edges[:-1], 5)
+        compact = canonical_angle_gauge(np.array([[200, 3, 127, 255, 0, 128, 64]], dtype=np.uint8),
+                                        edges, 8)
+        self.assertEqual(compact.dtype, np.uint8)
+        self.assertLess(int(compact.max()), 128)
+        small = np.array([[100, 3, 127, 5, 0, 12, 64]], dtype=np.int8)
+        np.testing.assert_array_equal(canonical_angle_gauge(small, edges, 8), small)
 
     @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
     def test_binary_round_trip(self):
