@@ -1,6 +1,7 @@
 """Compile DF-THC angle words into width-bounded binary ANGLE circuits."""
 
 import argparse
+from functools import lru_cache
 from operator import index
 from pathlib import Path
 import re
@@ -390,6 +391,53 @@ def _paired_plan(addresses, word_bits, low_bits):
     return (low_bits, passes) if passes is not None else None
 
 
+def _paired_products(cross, high_count):
+    """Return shared products grouped by one or two low monomials."""
+    high_mask = (1 << high_count) - 1
+    low_count = len(cross[0])
+
+    def pack(row, j, k):
+        return row[j] | (row[k] << high_count if k < low_count else 0)
+
+    def reduce_groups(groups):
+        jobs = []
+        for (j, k), rows in groups.items():
+            for fanout, pattern in _rank_terms(rows):
+                jobs.append((j + 1, k + 1, pattern & high_mask,
+                             pattern >> high_count, fanout))
+        return jobs
+
+    # Preserve the sparse per-output pairing as a candidate, but share the
+    # span of its paired coefficient vectors, not just identical vectors.
+    groups = {}
+    for m, row in enumerate(cross):
+        active = [j for j, h in enumerate(row) if h]
+        if len(active) & 1:
+            active.append(low_count)
+        for j, k in zip(active[::2], active[1::2]):
+            rows = groups.setdefault((j, k), [0] * len(cross))
+            rows[m] = pack(row, j, k)
+    sparse = reduce_groups(groups)
+
+    # A common pairing can expose sharing that is hidden when zero columns
+    # cause different outputs to choose different partners.
+    pairs = {(j, k): [pack(row, j, k) for row in cross]
+             for j in range(low_count) for k in range(j + 1, low_count + 1)}
+    ranks = {key: sum(1 for _ in _rank_terms(rows)) for key, rows in pairs.items()}
+
+    @lru_cache(None)
+    def match(mask):
+        if not mask:
+            return 0, ()
+        j, *rest = _set_bits(mask)
+        mask ^= 1 << j
+        return min((cost + ranks[j, k], ((j, k),) + keys)
+                   for k in rest for cost, keys in [match(mask ^ (1 << k))])
+
+    cost, keys = match((2 << low_count) - 1)
+    return reduce_groups({key: pairs[key] for key in keys}) if cost < len(sparse) else sparse
+
+
 def _compile_paired(delta, brot, plan):
     addresses, batch_size = delta.shape
     address_bits = (addresses - 1).bit_length()
@@ -457,34 +505,21 @@ def _compile_paired(delta, brot, plan):
             return [q for mask, q in zip(submasks, high) if (mask & truth).bit_count() & 1]
 
         table = coeff[rows].transpose(2, 1, 0)
-        jobs = {}
-        for m, values in enumerate(table):
-            pure_high, *cross = _bit_rows(values)
-            terms = [(truth, j) for j, truth in enumerate(cross, 1) if truth]
-            for k in range(0, len(terms) - 1, 2):
-                (p, j), (q, l) = terms[k:k + 2]
-                # Cancel the two same-side products of (p XOR L_l)(q XOR L_j).
-                pure_high ^= p & q
-                builder.cx(low[j | l], output[m])
-                key = tuple(sorted(((p, l), (q, j))))
-                jobs[key] = jobs.get(key, 0) ^ (1 << m)
-            if len(terms) & 1:
-                key = (terms[-1],)
-                jobs[key] = jobs.get(key, 0) ^ (1 << m)
-            for q in high_wires(pure_high):
-                builder.cx(q, output[m])
-
-        for key, fanout in jobs.items():
-            if not fanout:
-                continue
-            p, j = key[0]
-            a_wires = high_wires(p)
-            if len(key) == 2:
-                q, l = key[1]
-                a_wires.append(low[j])
-                b_wires = high_wires(q) + [low[l]]
+        bit_tables = [_bit_rows(values) for values in table]
+        high_corrections = [values[0] for values in bit_tables]
+        low_corrections = [0] * word_bits
+        for j, k, p, q, fanout in _paired_products([values[1:] for values in bit_tables], size):
+            outputs = list(_set_bits(fanout))
+            if p and q:
+                a_wires = high_wires(p) + [low[k]]
+                b_wires = high_wires(q) + [low[j]]
+                # Cancel the two same-side products on precisely the same outputs.
+                for m in outputs:
+                    high_corrections[m] ^= p & q
+                    low_corrections[m] ^= 1 << (j | k)
             else:
-                b_wires = [low[j]]
+                a_wires = high_wires(p or q)
+                b_wires = [low[j if p else k]]
             a = a_wires[0] if len(a_wires) == 1 else tmp_a
             b = b_wires[0] if len(b_wires) == 1 else tmp_b
             if a is tmp_a:
@@ -493,7 +528,7 @@ def _compile_paired(delta, brot, plan):
             if b is tmp_b:
                 for q in b_wires:
                     builder.cx(q, b)
-            target, *copies = [output[m] for m in _set_bits(fanout)]
+            target, *copies = [output[m] for m in outputs]
             # Conjugating the product with CNOTs spreads only its XOR delta.
             for q in copies:
                 builder.cx(target, q)
@@ -506,6 +541,11 @@ def _compile_paired(delta, brot, plan):
             if a is tmp_a:
                 for q in a_wires:
                     builder.cx(q, a)
+        for m, (hi, lo) in enumerate(zip(high_corrections, low_corrections)):
+            for q in high_wires(hi):
+                builder.cx(q, output[m])
+            for j in _set_bits(lo):
+                builder.cx(low[j], output[m])
         cleanup(computed)
         for q in reversed(negated):
             builder.x(q)
@@ -517,9 +557,10 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
                          low_bits=None):
     """Return the padded XOR-delta circuit family for an integer angle table.
 
-    By default, prefer the 3-bit paired compiler and fall back to QROAM if
-    its bank does not fit. An explicit block_size selects QROAM. The paired
-    method accepts low_bits=2 or 3.
+    By default, use the 4-bit paired compiler if it fits in one bank,
+    otherwise use the 3-bit paired compiler or fall back to QROAM.
+    An explicit block_size selects QROAM. Paired mode accepts low_bits=2,
+    3, or 4.
     """
     words = np.asarray(angle_words)
     brot, batch_size = index(brot), index(batch_size)
@@ -537,11 +578,17 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
         method = "qroam" if block_size is not None else "paired"
     if method not in ("qroam", "bilinear", "paired") or (method != "qroam" and block_size is not None):
         raise ValueError("use method='qroam', 'bilinear' or 'paired'; block_size is QROAM-only")
-    if low_bits is not None and (method != "paired" or index(low_bits) not in (2, 3)):
-        raise ValueError("low_bits must be 2 or 3 and is paired-only")
+    if low_bits is not None and (method != "paired" or index(low_bits) not in (2, 3, 4)):
+        raise ValueError("low_bits must be 2, 3, or 4 and is paired-only")
     if method == "paired":
-        split = 3 if low_bits is None else index(low_bits)
-        plan = _paired_plan(addresses, brot * batch_size, split)
+        plan = None
+        if low_bits is None:
+            single_bank = _paired_plan(addresses, brot * batch_size, 4)
+            if single_bank is not None and len(single_bank[1]) == 1:
+                plan = single_bank
+        if plan is None:
+            split = 3 if low_bits is None else index(low_bits)
+            plan = _paired_plan(addresses, brot * batch_size, split)
         if plan is None:
             if not automatic:
                 raise ValueError("paired address basis and scratch exceed the 128-qubit budget")
@@ -589,7 +636,7 @@ def main():
     parser.add_argument("--block-size", type=int)
     parser.add_argument("--method", choices=("qroam", "bilinear", "paired"),
                         help="default: paired, with QROAM fallback when the bank does not fit")
-    parser.add_argument("--low-bits", type=int, choices=(2, 3))
+    parser.add_argument("--low-bits", type=int, choices=(2, 3, 4))
     args = parser.parse_args()
     words = np.load(args.input, allow_pickle=False)
     if isinstance(words, np.lib.npyio.NpzFile):
