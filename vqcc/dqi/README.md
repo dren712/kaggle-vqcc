@@ -97,6 +97,58 @@ its static count did not match its mean of 316059.180078125 Toffolis per
 shot. The verifier seeds the shot and measurement draws from the circuit
 hash, so equal static counts do not imply equal scores.
 
+## Experimental two-gauge search
+
+```sh
+scripts/regenerate_verify_dqi.sh data/dqi-gauge-search --gauge-search
+```
+
+The apex and `--apex-derived` builds have identical ordered Toffoli gates
+and guards. A same-seed fire-count trace found differences in the root
+phase blocks and a fallback block, even though their textual guards
+match. The new selector changes the gauge inputs to the decoder rather
+than editing the guards.
+
+For normalized residual `r_i` and root-zero response matrix `A_i`, the
+selector tries to make `r_i + lambda + A_i mu = 0` at as many roots as
+possible. Fixing an anchor `p` enforces `lambda = r_p + A_p mu`. Each
+other root then votes for the unique `mu` satisfying
+`(A_i + A_p) mu = r_i + r_p`. The selector scores the mode for eight
+fixed anchors and compares it with the lambda-only incumbent. A zero
+gauge scores one extra vote because it skips that gauge's phase block.
+The search adds classical instructions, but no qubits or Toffolis.
+
+The regeneration script rebuilt and ran the official verifier on
+`2c1633d12b494c6dcb144e8f3c203d42c009869cca6f617c6776d7161de10801`
+at 900 qubits and 318,855 static Toffolis:
+
+| Salt (102,400 shots) | Status | Value / phase errors | Mean Toffolis | Cost |
+| --- | --- | ---: | ---: | ---: |
+| Default | PASS | 2 / 0 | 316056.7120996094 | 307562475833.02234 |
+| `private_audit_1` | PASS | 2 / 0 | 316057.57438476564 | 307563314943.68634 |
+
+The mean Toffoli count fell below the apex on both salts, but the value
+errors increased the default cost to **1.0084937045×** the apex cost.
+This variant does not meet the zero-error target. Use `--apex-derived`
+to reproduce the byte-identical `6ecc723` build above, which had zero
+errors on both of its official salts.
+
+To separate changes in the decoder from changes in hash-derived draws,
+we replayed the gauge-search build's two official runs on all three
+circuits with identical inputs, simulator seeds, and 256-shot batches.
+All three had value errors on exactly the same four shots (zero-based):
+`26775` and `91894` on default, and `5549` and `48386` on
+`private_audit_1`. No other value or phase errors were reported.
+
+| Matched inputs (102,400 shots per salt) | Gauge search mean Toffolis | `6ecc723` mean Toffolis | Apex mean Toffolis | Gauge search / apex cost |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 316056.71210 | 316068.33751 | 316057.99665 | 0.999995935712× |
+| `private_audit_1` | 316057.57438 | 316069.17724 | 316058.84271 | 0.999995987044× |
+
+The ratios use unrounded means: all three circuits have the same qubit
+count and repetition factor on each matched run. These ratios are not a
+comparison of the circuits on their separately seeded official runs.
+
 ## Leaderboard targets and the width floor
 
 The official verifier requires 70 disjoint quantum syndrome registers of
@@ -115,6 +167,6 @@ mean-Toffoli budgets for the requested DQI cost ratios:
 
 ## Source layout
 
-- `selector.py` maps input bits to 4,024 twelve-bit residuals, sorts them with an odd-even sorting network, selects lambda, and clears mu. It also emits the gauge application, root-1330 phase contribution, and final gauge restoration. Each row of `selector/residual_maps.tsv` gives one input word’s twelve GF(2) parity masks for one residual.
+- `selector.py` maps input bits to 4,024 twelve-bit residuals and sorts them with an odd-even sorting network to select the gauges. It also emits the gauge application, root-1330 phase contribution, and final gauge restoration. Each row of `selector/residual_maps.tsv` gives one input word’s twelve GF(2) parity masks for one residual.
 - `arithmetic.py` synthesizes the four D16 substitutions. Each row of an input-form table defines two XOR parities. Their product toggles the outputs selected by the matching output mask. All four sites reuse the same 70-term formula. They also share the input forms of an 84-term companion block with site-specific output masks. Each wiring JSON maps mask positions to physical qubits.
 - `stages.json` orders the decoder and selects the original or replacement source at each field site. The inherited decoder and the instructions around the generated products, including measurement and phase handling, are recovered native KMX assembly. The upstream optimizer that chose the formulas was not recovered. Use `xz -dc` to read a KMX stage or decompress, edit, and recompress it.

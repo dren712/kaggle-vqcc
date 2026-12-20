@@ -141,9 +141,18 @@ def odd_even_sort(emit):
     sort(0, PADDED)
 
 
-def select_mode(emit):
-    """Scan sorted runs, scoring zero with a one-count advantage over nonzero words."""
-    for i in range(ROOTS):
+def increment(emit, word):
+    for k in range(WIDTH - 1):
+        emit.push(word + k)
+    emit.flip(word + WIDTH - 1)
+    for k in reversed(range(WIDTH - 1)):
+        emit.pop()
+        emit.flip(word + k)
+
+
+def select_mode(emit, roots=ROOTS, *, anchor=False):
+    """Scan sorted runs, giving either the zero value or every value one bonus."""
+    for i in range(roots):
         word = WORDS + WIDTH * i
         emit.one(RUN)
         if i:
@@ -157,17 +166,13 @@ def select_mode(emit):
         for k in range(WIDTH):
             emit.zero(COUNT + k)
         emit.one(COUNT)
-        for k in range(WIDTH):
-            emit.clear_if(COUNT, word + k)
+        if not anchor:
+            for k in range(WIDTH):
+                emit.clear_if(COUNT, word + k)
         emit.pop()
         emit.flip(RUN)
         emit.push(RUN)
-        for k in range(WIDTH - 1):
-            emit.push(COUNT + k)
-        emit.flip(COUNT + WIDTH - 1)
-        for k in reversed(range(WIDTH - 1)):
-            emit.pop()
-            emit.flip(COUNT + k)
+        increment(emit, COUNT)
         emit.pop()
         compare(emit, COUNT, BEST)
         emit.push(GREATER)
@@ -203,6 +208,101 @@ def emit_selector(stream):
     emit.copy_word(BEST, SCORE)
     for bits in (range(WORDS, LAMBDA), range(SCORE, CACHE),
                  range(COMPARE_WORK, COMPARE_WORK + WIDTH)):
+        for bit in bits:
+            emit.zero(bit)
+    gauges(emit)
+
+
+def inverse_rows(rows):
+    matrix = [row | (1 << (WIDTH + i)) for i, row in enumerate(rows)]
+    for i in range(WIDTH):
+        pivot = next((j for j in range(i, WIDTH) if matrix[j] >> i & 1), None)
+        if pivot is None:
+            raise ValueError("Singular root-zero response")
+        matrix[i], matrix[pivot] = matrix[pivot], matrix[i]
+        for j in range(WIDTH):
+            if i != j and matrix[j] >> i & 1:
+                matrix[j] ^= matrix[i]
+    return [row >> WIDTH for row in matrix]
+
+
+def xor_mapped(emit, source, target, rows):
+    for j, mask in enumerate(rows):
+        while mask:
+            low = mask & -mask
+            emit.xor(source + low.bit_length() - 1, target + j)
+            mask ^= low
+
+
+def residual_responses():
+    responses = [None] * ROOTS
+    for index, word, rows in matrix_rows():
+        if word == 0:
+            responses[index] = rows
+    if any(rows is None for rows in responses):
+        raise ValueError("Missing root-zero response")
+    return responses
+
+
+def emit_gauge_search(stream):
+    """Search gauge pairs that cancel the residual at one of eight anchors."""
+    emit = Classical(stream)
+    responses = residual_responses()
+    work = COMPARE_WORK + WIDTH
+    prepare_residuals(emit)
+
+    def fill_padding(length):
+        for bit in range(WORDS + WIDTH * length, SELECTED):
+            emit.one(bit)
+
+    def find_mode(length, anchor=False):
+        fill_padding(length)
+        for k in range(WIDTH):
+            emit.zero(BEST + k)
+            emit.zero(SELECTED + k)
+        odd_even_sort(emit)
+        select_mode(emit, length, anchor=anchor)
+
+    for i in range(ROOTS):
+        emit.copy_word(NORMAL + WIDTH * i, WORDS + WIDTH * i)
+    find_mode(ROOTS)
+    emit.copy_word(SELECTED, LAMBDA)
+    increment(emit, BEST)
+    emit.copy_word(BEST, SCORE)
+    for k in range(WIDTH):
+        emit.zero(MU + k)
+
+    for pivot in ((179 * i) % ROOTS for i in range(8)):
+        # Eliminating lambda with the anchor equation leaves one candidate mu per root.
+        anchor_word = NORMAL + WIDTH * pivot
+        slot = 0
+        for i, response in enumerate(responses):
+            if i == pivot:
+                continue
+            dest = WORDS + WIDTH * slot
+            emit.copy_word(NORMAL + WIDTH * i, work)
+            for k in range(WIDTH):
+                emit.xor(anchor_word + k, work + k)
+                emit.zero(dest + k)
+            difference = [a ^ b for a, b in zip(response, responses[pivot], strict=True)]
+            xor_mapped(emit, work, dest, inverse_rows(difference))
+            slot += 1
+        for k in range(WIDTH):
+            emit.zero(WORDS + WIDTH * slot + k)
+            emit.zero(WORDS + WIDTH * (slot + 1) + k)
+        # Count one more skipped phase block for each zero gauge.
+        xor_mapped(emit, anchor_word, WORDS + WIDTH * (slot + 1), inverse_rows(responses[pivot]))
+        find_mode(slot + 2, anchor=True)
+        compare(emit, BEST, SCORE)
+        emit.push(GREATER)
+        emit.copy_word(BEST, SCORE)
+        emit.copy_word(SELECTED, MU)
+        emit.copy_word(anchor_word, LAMBDA)
+        xor_mapped(emit, MU, LAMBDA, responses[pivot])
+        emit.pop()
+
+    for bits in (range(WORDS, LAMBDA), range(SCORE, CACHE),
+                 range(COMPARE_WORK, work + WIDTH)):
         for bit in bits:
             emit.zero(bit)
     gauges(emit)
