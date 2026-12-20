@@ -55,8 +55,10 @@ def fit_angle_words(u, w, reference_factor, edges, brot, sparsity, steps, *, dev
 
 
 def _fit_angle_words(u, w, reference_factor, edges, brot, sparsity, steps, device):
+    dtype = torch.float64 if brot > 20 else torch.float32
+
     def tensor(a):
-        return torch.as_tensor(a, dtype=torch.float32, device=device)
+        return torch.as_tensor(a, dtype=dtype, device=device)
 
     r, b, n = u.shape
     step = np.pi / (1 << (brot - 1))

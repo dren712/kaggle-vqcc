@@ -26,6 +26,22 @@ from vqcc.dfthcsos_factorize import (
 
 class FactorizationTests(unittest.TestCase):
     @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
+    def test_quantized_fit_preserves_adjacent_high_precision_words(self):
+        from vqcc.dfthcsos_torch import fit_angle_words
+
+        for brot in (30, 53):
+            with self.subTest(brot=brot):
+                words = (1 << (brot - 3)) + np.arange(2, dtype=np.int64)
+                theta = words * (np.pi / (1 << (brot - 1)))
+                u = np.stack((np.cos(theta), np.sin(theta)), axis=-1)[None]
+                w = np.ones((1, 2, 1))
+                reference = dictionary(u)[0].sum(axis=0)[:, None]
+                fitted, _ = fit_angle_words(
+                    u, w, reference, balanced_tree(2), brot, 0, 0, device="cpu",
+                )
+                np.testing.assert_array_equal(fitted[:, 0], words)
+
+    @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
     def test_tree_decoder_and_quantized_fit_match_verifier(self):
         import torch
         from data.verifiers.dfthcsos.scoreinfra.dfthc_math import reconstruct_u_vectors
