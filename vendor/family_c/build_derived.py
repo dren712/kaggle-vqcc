@@ -84,6 +84,7 @@ def main(out):
     tools = here.parent / "tools"
     recipe = here.parent / "recipe.json"
     spec = tools / "m9spec.py"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.mkdir()
     source = out / "source"
     shutil.copytree(here.parent / "source", source)
