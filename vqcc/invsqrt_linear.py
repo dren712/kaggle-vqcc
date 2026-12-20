@@ -13,7 +13,6 @@ from vqcc.invsqrt_recurrence import (
     frame,
     kickback,
     normalize,
-    toggle_main_digit,
     xor,
 )
 
@@ -31,8 +30,23 @@ def add_signed(tape, sign, source, target, carry=False):
     frame(tape, sign, target)
 
 
-def toggle_digit23(tape, root, next_sign, target):
-    """XOR row 23's sign from row 22's sign and the four high divisor bits."""
+def digit_product(tape, a, b, offset, target, *, clear):
+    if clear:
+        xor(tape, offset, target)
+        tape.gate("DROP", a, b, target)
+    else:
+        tape.gate("AND", a, b, target)
+        xor(tape, offset, target)
+
+
+def write_digit24(tape, root, next_sign, target, *, clear=False):
+    xor(tape, True, next_sign)
+    digit_product(tape, root[-2], next_sign, root[-1], target, clear=clear)
+    xor(tape, True, next_sign)
+
+
+def write_digit23(tape, root, next_sign, target, *, clear=False):
+    """Prepare or clear row 23's sign from row 22 and four divisor bits."""
     d, c, b, a = root[-4:]
     start = len(tape.gates)
     zero, inner, one = (tape.alloc() for _ in range(3))
@@ -54,8 +68,7 @@ def toggle_digit23(tape, root, next_sign, target):
     xor(tape, b, one)
     xor(tape, zero, one)
     prepare = tape.gates[start:]
-    xor(tape, zero, target)
-    tape.gate("CCX", next_sign, one, target)
+    digit_product(tape, next_sign, one, zero, target, clear=clear)
     tape.undo(prepare)
 
 
@@ -105,10 +118,10 @@ def reciprocal_word(tape, root, numerator):
         add_signed(tape, sign, divisor, register[offset:offset + width])
         digits[bit] = sign
         if bit == 24:
-            toggle_main_digit(tape, root, register[offset + width - 1], sign)
+            write_digit24(tape, root, register[offset + width - 1], sign, clear=True)
             tape.free(sign)
         if bit == 23:
-            toggle_digit23(tape, root, register[offset + width - 1], sign)
+            write_digit23(tape, root, register[offset + width - 1], sign, clear=True)
             tape.free(sign)
 
     # The zero low lane of row 12 becomes one regardless of the sign.
@@ -150,9 +163,9 @@ def reciprocal_word(tape, root, numerator):
         digits[bit] = sign
 
     digits[23] = tape.alloc()
-    toggle_digit23(tape, root, digits[22], digits[23])
+    write_digit23(tape, root, digits[22], digits[23])
     digits[24] = tape.alloc()
-    toggle_main_digit(tape, root, digits[23], digits[24])
+    write_digit24(tape, root, digits[23], digits[24])
     word = [window[-1], *(digits[bit] for bit in range(drop, 25))]
     for wire in word:
         xor(tape, True, wire)
@@ -160,7 +173,7 @@ def reciprocal_word(tape, root, numerator):
 
 
 def arithmetic():
-    tape = Tape(22, 54)
+    tape = Tape(22, 53)
     x = list(range(22))
     flags = normalize(tape, x)
     delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)
@@ -204,7 +217,7 @@ def phase_angles():
 def build_circuit():
     tape, word, flags = arithmetic()
     forward = tape.gates[:]
-    kickback(tape, word, flags, phase_angles())
+    kickback(tape, word, flags, phase_angles(), retime=True)
     tape.gates.extend((INVERSE.get(op, op), wires) for op, wires in reversed(forward))
     return tape.circuit()
 
