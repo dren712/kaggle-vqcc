@@ -67,10 +67,10 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots**: score
-**132,799.3163101165**, **49 qubits**, **2,476 Toffolis**, and **33 rotations**.
-That is **2.209194×** the public target of 60,112.10585. Two independent
+**132,105.12618133862**, **48 qubits**, **2,518 Toffolis**, and **33 rotations**.
+That is **2.197646×** the public target of 60,112.10585. Two independent
 generations were byte-identical (SHA-256
-`8a26036ebd36db6b5de7bc6573ab19d03296665ad5caf0b93472bd11b3204226`).
+`406b40c2984b6fcdb3f2d6b12b5127a16266c273cd3b38067f5adfccc55f59fb`).
 
 Toffoli counts include uncomputation; each peak counts live lanes in that
 stage, including values held from earlier stages.
@@ -78,14 +78,15 @@ stage, including values held from earlier stages.
 | Stage | Toffolis before → after | Peak live qubits before → after |
 |---|---:|---:|
 | Normalize, centered root, two corrective divisions | 738 → 738 | 40 → 40 |
-| Higher-order correction | 1,128 → 1,115 | 52 → 49 |
-| Final reciprocal division | 400 → 400 | 49 → 49 |
-| Phase route, kickback, and inverse route | 223 → 223 | 50 → 49 |
-| **Total / peak** | **2,489 → 2,476** | **52 → 49** |
+| Higher-order correction | 1,128 → 1,149 | 52 → 48 |
+| Final reciprocal division | 400 → 408 | 49 → 48 |
+| Phase route, kickback, and inverse route | 223 → 223 | 50 → 48 |
+| **Total / peak** | **2,489 → 2,518** | **52 → 48** |
 
-The final divider no longer stores the known-zero first remainder sign and
-holds 41 live lanes at exit, down from 42. The phase stage computes each
-wrap threshold in an existing control wire, then restores the control. It
+The final divider holds 41 live lanes at exit. It clears the sign from
+row 24 after its last use and rebuilds it from the next quotient sign and
+the two high divisor bits. The phase stage computes each wrap threshold
+in an existing control wire and reuses one lane for two disjoint products. It
 retains the four exponent-controlled cyclic rotations; it does not use
 the published seven-predicate inverse-shift network.
 

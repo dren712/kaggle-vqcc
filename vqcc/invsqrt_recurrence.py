@@ -539,6 +539,9 @@ def main_division(tape, word, root, tail=4):
         sign = False if bit == 25 else register[i + width]
         add_signed(tape, sign, divisor, register[i:i + width])
         signs[bit] = sign
+        if bit == 24:
+            toggle_main_digit(tape, root, register[i + width - 1], sign)
+            tape.free(sign)
     window = register[:width - 1]
     sign = register[width - 1]
     frame(tape, sign, window)
@@ -556,10 +559,19 @@ def main_division(tape, word, root, tail=4):
         signs[bit] = sign
     for bit in range(shift - 1):
         xor(tape, root[0], signs[bit])
+    signs[24] = tape.alloc()
+    toggle_main_digit(tape, root, signs[23], signs[24])
     digits = [window[-1], *(signs[i] for i in range(25))]
     for wire in digits:
         xor(tape, True, wire)
     return digits
+
+
+def toggle_main_digit(tape, root, next_sign, target):
+    xor(tape, root[-1], target)
+    xor(tape, True, next_sign)
+    tape.gate("CCX", root[-2], next_sign, target)
+    xor(tape, True, next_sign)
 
 
 def rotate(tape, word, distance, control):
@@ -606,21 +618,24 @@ def kickback(tape, word, flags, angles):
 def wrap_phase(tape, word, flags, angles):
     # The exponent is in [0,10], so c*d and a*b*d both vanish.
     a, b, c, d = flags
-    p, r, s, q, high, last = [tape.alloc() for _ in range(6)]
+    p, r, s, q, product = [tape.alloc() for _ in range(5)]
     target = tape.alloc()
     start = len(tape.gates)
     for left, right, out in ((a, b, p), (b, c, r), (p, c, s), (a, c, q)):
         tape.gate("AND", left, right, out)
-    xor(tape, b, a)
-    tape.gate("AND", a, d, high)
-    xor(tape, b, a)
-    tape.gate("AND", b, d, last)
     products = tape.gates[start:]
     predicates = (
-        (a, b, c, d, p, q, r, s, high), (b, c, d, r, last), (p, c, d, s),
-        (c, d), (d, q, r, s), (d, r), (d, s), (d,), (high,), (last,),
+        (a, b, c, d, p, q, r, s, product), (b, c, d, r, product), (p, c, d, s),
+        (c, d), (d, q, r, s), (d, r), (d, s), (d,), (product,), (product,),
     )
-    for i, (control, *signals) in enumerate(predicates):
+    for i in (0, 8, 1, 9, 2, 3, 4, 5, 6, 7):
+        if i == 0:
+            xor(tape, b, a)
+            tape.gate("AND", a, d, product)
+            xor(tape, b, a)
+        elif i == 1:
+            tape.gate("AND", b, d, product)
+        control, *signals = predicates[i]
         for signal in signals:
             xor(tape, signal, control)
         if angles[i] == 1 << 63:
@@ -631,14 +646,21 @@ def wrap_phase(tape, word, flags, angles):
             tape.gate("DROP", control, word[i], target)
         for signal in signals:
             xor(tape, signal, control)
+        if i == 8:
+            xor(tape, b, a)
+            tape.gate("DROP", a, d, product)
+            xor(tape, b, a)
+        elif i == 9:
+            tape.gate("DROP", b, d, product)
     tape.undo(products)
     tape.free(target)
+    tape.free(product)
 
 
 def arithmetic():
     tape = Tape(22, 40)
     flags, root, digits = reciprocal_coordinates(tape, list(range(tape.width)), clear_remainder=True)
-    tape.budget = 49
+    tape.budget = 48
     numerator = higher_order(tape, digits)
     word = main_division(tape, numerator, root)
     return tape, word, flags
