@@ -44,26 +44,37 @@ cost **456,606.45499**, **84 qubits**, **5,164 Toffolis** and **38 rotations**.
 This is **7.595915×** the public target of 60,112.10585, not an improvement over it.
 Use `--shots-per-x 1` for that quicker check; the script defaults to 64 shots per input.
 
-### In-place arithmetic rebuild (work in progress)
+### Recurrence-based inverse-square-root generator
 
-`vqcc/invsqrt_recurrence.py` emits the radix-4 normalization, centered
-digit-by-digit square root, and two corrective divisions used by the public
-family-C approach. The [published root construction](https://www.kaggle.com/code/manwithacat/vqcc-invsqrt-the-square-root-stage-opened-up)
-describes the interface from the square root to the divisions. The arithmetic
-uses measured temporary-AND cleanup where scratch fits and in-place carries
-where it does not. This part takes **36 qubits** and **950 Toffoli-like
-operations** for the forward and inverse stages combined.
+`vqcc/invsqrt_recurrence.py` emits a complete circuit without reading a public
+circuit file. It uses radix-4 normalization and the
+[published centered square-root recurrence](https://www.kaggle.com/code/manwithacat/vqcc-invsqrt-the-square-root-stage-opened-up),
+followed by two corrective divisions, a higher-order correction on the signed
+digits, and the final reciprocal division. The correction changes parity basis
+in place and reuses temporary-AND carries through measurement-based cleanup.
+The circuit applies 33 rotations with fitted phase angles, then reverses the
+route and arithmetic to restore the input and clear scratch.
 
 ```bash
-python -m unittest vqcc.test_invsqrt_recurrence
+python -m vqcc.invsqrt_recurrence invsqrt.kmb
+python -m vqcc.invsqrt_recurrence invsqrt-repeat.kmb
+diff -s invsqrt.kmb invsqrt-repeat.kmb
+bash scripts/verify_invsqrt.sh invsqrt.kmb --batch-size 6132
+python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
-The test checks the exponent, signed centered remainder, divisor, both division
-words, and a clean inverse with no residual phase. The inverse here is the
-arithmetic stage's inverse, **not** the final seven-predicate shift. The
-higher-order correction, final reciprocal division, and 33-rotation phase
-router are not integrated, so this module does not yet replace the complete
-interpolation prototype above or produce a verifier submission.
+The official verifier returned **PASS** on **200,540,928 shots**: score
+**161,435.7489051457**, **53 qubits**, **2,814 Toffolis**, and **33 rotations**.
+That is **2.685578×** the public target of 60,112.10585. Two independent
+generations were byte-identical (SHA-256
+`b1103dfc05ad3f79fe5aed767fcbfa7f91c7a298cb2131ac7f8411efd537c600`).
+
+This is not the 36-qubit apex layout. The first two divisions fit within 36
+qubits, but the full circuit uses 53. The final division alone holds 42 live
+lanes (including its sign extension), and the correction's adders raise the
+peak to 53. Phase routing uses a cyclic rotation controlled by the four
+exponent bits and ten wrap thresholds, not the published seven-predicate
+network.
 
 ## Score
 

@@ -1,10 +1,13 @@
 import unittest
+from fractions import Fraction
+from math import isqrt
 
 import kickmix as km
 import numpy as np
 
 from vqcc.invsqrt_recurrence import (
     Tape,
+    build_circuit,
     centered_root,
     first_division,
     normalize,
@@ -93,6 +96,34 @@ class RecurrenceTest(unittest.TestCase):
             rng.integers(1, 3133453, size=7158),
         ))
         check_inputs(xs, [7, 57, 1023])
+
+    def test_full_phase_and_cleanup(self):
+        rng = np.random.default_rng(2)
+        boundaries = 4 ** np.arange(1, 11)
+        xs = np.concatenate((
+            np.arange(1, 128),
+            boundaries - 1,
+            boundaries,
+            boundaries + 1,
+            [1208663, 1430335, 3133452],
+            rng.integers(1, 3133453, size=512),
+        ))
+        circuit = build_circuit()
+        self.assertEqual(circuit.operation_statistics().num_z_pow(min_clifford_hierarchy_level=4), 33)
+        x = list(range(22))
+        inputs = km.array([km.q(q) for q in x])
+        bits = ((xs[None, :] >> np.arange(len(x))[:, None]) & 1).astype(bool)
+        for seed in (3, 31):
+            sim = km.Simulator(batch_size=len(xs), seed=seed)
+            sim.write_across_shots(inputs, bits)
+            sim.do(circuit)
+            np.testing.assert_array_equal(read(sim, x), xs)
+            self.assertFalse(read(sim, list(range(22, circuit.num_qubits))).any())
+            for i, value in enumerate(xs):
+                r = isqrt((1 << 130) // int(value))
+                measured = Fraction(sim.read_shot_phase(i)) * (1 << 63)
+                error = (measured - ((r + 1) >> 1) + (1 << 63)) % (1 << 64) - (1 << 63)
+                self.assertLessEqual(abs(error), r >> 25, f"x={value}, seed={seed}")
 
 
 if __name__ == "__main__":
