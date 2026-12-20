@@ -437,6 +437,52 @@ the verifier digest is
 `56ad25414d167acf0a284307dccbdb28909514072da30c841314fc26710c1f73`
 (97,024 shots).
 
+### Compact tables with PR #9
+
+| Shape | Seed | L-BFGS | Adam | Initialization | Seed error₂ (mHa) | Continuous error₂ (mHa) | λ_eff |
+|:--|--:|--:|--:|:--|--:|--:|--:|
+| (6,158,70) | 0 | 16000 | 600 | spectral, sparsity 3e-7 | 1364.690203 | 29.199703 | 61.826143 |
+| (7,160,62) | 0 | 16000 | 600 | spectral, sparsity 3e-7 | 1314.741186 | 25.746272 | 62.074747 |
+| (8,142,57) | 0 | 16000 | 600 | spectral, sparsity 3e-7 | 2120.358463 | 29.089682 | 59.735931 |
+| (9,126,45) | 0 | 14000 | 0 | drop lowest-weight leaf per block from (9,127,45), sparsity 1e-8 | 87.037650 | 20.398142 | 55.088710 |
+| (9,142,45) | 0 | 10000 | 0 | prune (9,160,45) by leaf weight norm, sparsity 1e-8 | 128.563868 | 16.521626 | 55.438490 |
+| (9,148,45) | 0 | 14000 | 600 | prune (9,160,45) by leaf weight norm, sparsity 1e-7 | 87.148851 | 15.422556 | 54.049090 |
+| (8,160,45) | 0 | 14000 | 600 | drop lowest-weight block from (9,160,45), sparsity 1e-7 | 887.119232 | 19.848360 | 56.372597 |
+
+A separate (9,126,45) 13-bit QAT run from the same pruned (9,127,45) seed
+(seed 0, sparsity 1e-8, 500 L-BFGS iterations, 3,600 STE steps and
+fixed-word refit) reached 20.963997 mHa continuously and 21.816218 mHa
+in the word accuracy check, with final λ_eff 65.670726; no circuit verified.
+
+The (9,142,45) fit has 1,354 rows. We rounded on the balanced tree,
+recomputed one-body words, applied 12 ensemble-gauge sweeps, then used
+PR #9's sign gauge and low-bit planting with a 20 mHa cap. Both tables
+passed the official verifier using PR #9 head `9f803bd` at J=2.
+
+| brot | Leaf low-bit columns zeroed | Verified error₂ (mHa) | Slack (mHa) | E_gap (Ha) | Gap margin (Ha) | λ_eff | Toffolis | Qubits | Verified cost |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 13 | 45 | 19.954213 | 0.045787 | 4.113395 | 0.198497 | 53.588912 | 28308 | 717 | **1,087,685,367.6262186** |
+| 14 | 120 | 19.900252 | 0.099748 | 4.097768 | 0.182870 | 53.486424 | 29142 | 719 | 1,120,706,294.186141 |
+
+From the PR #9 checkout, set `FIT_REPO` to the fit checkout and rebuild
+the stored words directly (no further sign gauge or rounding):
+
+```bash
+mkdir -p run/dfthcsos
+cp "$FIT_REPO/results/dfthcsos_r9_b142_c45_b13_pr9_submission.npz" run/dfthcsos/submission.npz
+python -m vqcc.dfthcsos_circuits run/dfthcsos/submission.npz run/dfthcsos \
+  --brot 13 --batch-size 2
+PYTHONPATH="$FIT_REPO/data/verifiers" python -m vqcc.verify_all run \
+  --verifiers "$FIT_REPO/data/verifiers" --tasks dfthcsos
+```
+
+For the 14-bit variant, substitute `b14` in the archive path and
+`--brot 14` in the command. The 13-bit archive SHA-256 is
+`68e6b62655532f04bf7e3d842733783ed63bdc2fc17884c130cbd14664b88e63`;
+the verifier digest is
+`09618ccdd1c641e2140d02cc8f6798bb18b9873715fe4ada3a909b33d9400971`
+(86,656 shots).
+
 ### Seven-bit fitting experiment
 
 Warm-starting from the 6,000-step sparse `(9,127,45)` row (seed 0,
