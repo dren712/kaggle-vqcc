@@ -333,30 +333,39 @@ def signed_bits(value, width):
         value //= 2
 
 
-def add_parity_terms(tape, dst, sources, terms):
-    """Change basis on the quotient digits to avoid holding parity ancillas."""
-    indices = {j: i for i, j in enumerate(sources)}
-    wires = list(sources.values())
+def pack_parity_terms(terms, indices, width, mode, order):
     digits = []
+    subtract = mode == "subtract"
     constant = terms.get((), 0)
+    if subtract:
+        constant = -constant
     for key, coefficient in sorted(terms.items()):
         if not key or not coefficient:
             continue
         mask = sum(1 << indices[j] for j in key)
-        for bit, digit in signed_bits(coefficient, len(dst)):
-            digits.append((bit, mask, digit < 0))
-            if digit < 0:
+        for bit, digit in signed_bits(-coefficient if subtract else coefficient, width):
+            negative = digit < 0
+            split = mode == "split"
+            digits.append((bit, mask, negative and not split, negative and split))
+            if negative and not split:
                 constant -= 1 << bit
-    digits.extend((bit, 0, False) for bit in range(len(dst)) if constant & (1 << bit))
-    rows = []
-    for bit, mask, flip in sorted(digits):
-        for row, pivots in rows:
+    if mode == "split":
+        digits.extend((bit, 0, False, digit < 0) for bit, digit in signed_bits(constant, width))
+    else:
+        digits.extend((bit, 0, False, False) for bit in range(width) if constant & (1 << bit))
+    rows = {False: [], True: []}
+    for bit, mask, flip, negative in sorted(digits, key=order):
+        for row, pivots in rows[negative]:
             if bit not in row and (not mask or insert_parity(pivots, mask)):
                 row[bit] = (mask, flip)
                 break
         else:
-            rows.append(({bit: (mask, flip)}, {mask.bit_length() - 1: mask} if mask else {}))
-    for row, _ in rows:
+            rows[negative].append(({bit: (mask, flip)}, {mask.bit_length() - 1: mask} if mask else {}))
+    return [(row, subtract or negative) for negative, group in rows.items() for row, _ in group]
+
+
+def emit_parity_rows(tape, dst, wires, rows):
+    for row, subtract in rows:
         parities = [mask for mask, _ in row.values() if mask]
         to_wire = dict(zip(parities, wires))
         start = len(tape.gates)
@@ -368,8 +377,40 @@ def add_parity_terms(tape, dst, sources, terms):
         basis_change = tape.gates[start:]
         low = min(row)
         word = [to_wire.get(row[i][0], True) if i in row else False for i in range(low, len(dst))]
+        if subtract:
+            frame(tape, False, dst[low:])
         add(tape, word, dst[low:])
+        if subtract:
+            frame(tape, False, dst[low:])
         tape.gates.extend(reversed(basis_change))
+
+
+def add_parity_terms(tape, dst, sources, terms):
+    """Choose a low-cost packing of independent parities under the lane budget."""
+    indices = {j: i for i, j in enumerate(sources)}
+    wires = list(sources.values())
+    orders = (
+        lambda t: t[:3],
+        lambda t: (t[0], -t[1]),
+        lambda t: (t[0], -t[1].bit_count(), t[1]),
+        lambda t: (-t[0], t[1]),
+        lambda t: (-t[0], -t[1]),
+        lambda t: (t[1].bit_count(), t[0], t[1]),
+        lambda t: (-t[1].bit_count(), t[0], t[1]),
+    )
+    candidates = []
+    for mode in ("add", "subtract", "split"):
+        for order in orders:
+            trial = Tape(tape.wires, tape.budget)
+            trial.available = tape.available.copy()
+            rows = pack_parity_terms(terms, indices, len(dst), mode, order)
+            emit_parity_rows(trial, dst, wires, rows)
+            cost = sum(2 if op == "CCX" else int(op in ("AND", "DROP")) for op, _ in trial.gates)
+            overflow = max(0, trial.wires - max(tape.wires, tape.budget))
+            candidates.append(((overflow, cost, len(trial.gates)), trial))
+    _, best = min(candidates, key=lambda candidate: candidate[0])
+    tape.wires, tape.available = best.wires, best.available
+    tape.gates.extend(best.gates)
 
 
 def higher_order(tape, digits, fraction_bits=2):
