@@ -32,6 +32,14 @@ python -m vqcc.verify_all candidate --tasks dfthcsos
 
 The generator writes `submission.npz` and `angle_k_*.kmb`; omit
 `--emit-circuits` and pass an NPZ path to write only the factorization.
+
+To cut loader cost on an existing table, round each angle column to the
+coarsest grid that still passes accuracy and rebuild the circuits:
+
+```bash
+PYTHONPATH=data/verifiers python -m vqcc.dfthcsos_plant fit/submission.npz candidate/dfthcsos \
+  --brot 14 --batch-size 3
+```
 It writes the candidate even when the accuracy targets are missed, then
 reports `FAIL` and exits nonzero. The default fit is experimental and is
 not known to pass the verifier or beat the public baseline.
