@@ -1,0 +1,119 @@
+[
+  {
+    "kmx": "decoder/registers.kmx.xz"
+  },
+  {
+    "generate": "lambda_selector"
+  },
+  {
+    "kmx": "decoder/classical_decoder_entry.kmx.xz"
+  },
+  {
+    "kmx": "decoder/quantum_decoder_to_field_1.kmx.xz"
+  },
+  {
+    "field": 1,
+    "pa001": "decoder/pa001_field_1.kmx.xz",
+    "d16": [
+      {
+        "kmx": "d16/field_1_entry.kmx.xz"
+      },
+      {
+        "product": "d16/field_1_wiring_84.json"
+      },
+      {
+        "kmx": "d16/field_1_between_products.kmx.xz"
+      },
+      {
+        "product": "d16/field_1_wiring_70.json"
+      },
+      {
+        "kmx": "d16/field_1_exit.kmx.xz"
+      }
+    ]
+  },
+  {
+    "kmx": "decoder/field_1_to_field_2.kmx.xz"
+  },
+  {
+    "field": 2,
+    "pa001": "decoder/pa001_field_2.kmx.xz",
+    "d16": [
+      {
+        "kmx": "d16/field_2_entry.kmx.xz"
+      },
+      {
+        "product": "d16/field_2_wiring_84.json"
+      },
+      {
+        "kmx": "d16/field_2_between_products.kmx.xz"
+      },
+      {
+        "product": "d16/field_2_wiring_70.json"
+      },
+      {
+        "kmx": "d16/field_2_exit.kmx.xz"
+      }
+    ]
+  },
+  {
+    "kmx": "decoder/field_2_to_root_1330_phase.kmx.xz"
+  },
+  {
+    "generate": "lambda_phase"
+  },
+  {
+    "kmx": "decoder/root_1330_phase_to_field_3.kmx.xz"
+  },
+  {
+    "field": 3,
+    "pa001": "decoder/pa001_field_3.kmx.xz",
+    "d16": [
+      {
+        "kmx": "d16/field_3_entry.kmx.xz"
+      },
+      {
+        "product": "d16/field_3_wiring_84.json"
+      },
+      {
+        "kmx": "d16/field_3_between_products.kmx.xz"
+      },
+      {
+        "product": "d16/field_3_wiring_70.json"
+      },
+      {
+        "kmx": "d16/field_3_exit.kmx.xz"
+      }
+    ]
+  },
+  {
+    "kmx": "decoder/field_3_to_field_4.kmx.xz"
+  },
+  {
+    "field": 4,
+    "pa001": "decoder/pa001_field_4.kmx.xz",
+    "d16": [
+      {
+        "kmx": "d16/field_4_entry.kmx.xz"
+      },
+      {
+        "product": "d16/field_4_wiring_84.json"
+      },
+      {
+        "kmx": "d16/field_4_between_products.kmx.xz"
+      },
+      {
+        "product": "d16/field_4_wiring_70.json"
+      },
+      {
+        "kmx": "d16/field_4_exit.kmx.xz"
+      }
+    ]
+  },
+  {
+    "kmx": "decoder/decoder_return.kmx.xz"
+  },
+  {
+    "generate": "restore_gauges"
+  }
+]
