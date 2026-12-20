@@ -1,13 +1,15 @@
 import unittest
 from fractions import Fraction
 from math import isqrt
+from unittest.mock import patch
 
 import kickmix as km
 import numpy as np
 
 from vendor.family_c.derive_logic import router as family_c_router, shared_table_stages, staged, table_stages
-from vendor.family_c.source.invsqrt_fc2_patch_h1c import prog_eval
-from vendor.family_c.source.invsqrt_fc_kit import Circ
+from vendor.family_c.source import invsqrt_fw_chiprog
+from vendor.family_c.source.invsqrt_fc2_patch_h1c import _TABPROG, emit_table, prog_eval
+from vendor.family_c.source.invsqrt_fc_kit import Circ, Sim
 from vendor.family_c.source.invsqrt_fw_chiprog import emit, schedule_shared_terms
 from vqcc.invsqrt_linear import build_circuit as build_linear_circuit
 from vqcc.invsqrt_recurrence import (
@@ -64,6 +66,23 @@ class FamilyCDerivationTests(unittest.TestCase):
         emit(circ, program, list(range(4)), [4, 5], 1, sched=schedule)
         self.assertEqual(circ.toffolis_exp(), 3)
         self.assertEqual(circ.live, 6)
+
+    def test_cubic_table_lends_pending_output(self):
+        values = [2 * (row & 1) + (row == 7) for row in range(8)]
+        stages = [[0, [], dict(gates=[dict(left=[0], right=[1]),
+                                     dict(left=[2], right=[3])], outputs=[[4]])],
+                  [1, [], dict(gates=[], outputs=[[0]])]]
+        circ = Circ(n_fixed=5)
+        circ.cap = 5
+        with patch.dict("sys.modules", invsqrt_fw_chiprog=invsqrt_fw_chiprog), patch.dict(_TABPROG, prog=stages):
+            emit_table(circ, 3, values, [0, 1, 2], [3, 4])
+        self.assertEqual(circ.next, 5)
+        self.assertEqual(circ.live, 5)
+        self.assertFalse(circ.free)
+        sim = Sim(8, 5)
+        sim.set_word([0, 1, 2], np.arange(8))
+        sim.run(circ.ops)
+        np.testing.assert_array_equal(sim.get_word([3, 4]), values)
 
 
 def read(sim, wires):

@@ -123,9 +123,15 @@ def emit_table(c, k, vals, zin, outs, uncompute=False):
         import invsqrt_fw_chiprog as CP
         st = _TABPROG["prog"]
         k_ = 0
+        pending = [outs[b] for b, _, _ in st]
         for b_, given, prog in (reversed(st) if uncompute else st):
             ins = list(zin) + [outs[d] for d in given]
+            if not uncompute:
+                pending.remove(outs[b_])
+                c.free_(pending)
             k_ += _serial_table_bit(c, CP, prog, ins, outs[b_])
+            if not uncompute:
+                _take(c, pending)
         return k_
     if _TABPROG["prog"] is not None:
         import invsqrt_fw_chiprog as CP
@@ -1485,6 +1491,8 @@ def stage(F8, c, U, cfg):
         GVM.install(NW_)
     _sw1_pre = None                                    # I39-SLOT2 (inv_i39_patch_slot2.py): the table word first
     _r64o = o.get("slot") if o.get("slot") is not None else (o.get("r64") or {})   # R64-P2 (r64_inv_stack_p2.py): the same four options without a slot
+    _rowsfirst = bool(_r64o.get("rowsfirst"))
+    F8.__dict__["_i39_rowsfirst"] = _rowsfirst
     if _r64o.get("wfirst") and (o.get("sw") or {}).get("first"):
         assert not (o.get("sw") or {}).get("hold") or _r64o.get("wfirst_hold"), "wfirst: hold off"
         F8.__dict__["_i39_lend"] = [R[1], cw[0]] if o.get("slot") is not None else [cw[0]]   # R64-P2: no slot: only c0's wire
@@ -1494,8 +1502,6 @@ def stage(F8, c, U, cfg):
         F8.__dict__["_i39_stream"] = False
     if mux:                                            # lin 1 + lin 2 - part 2 of the top row as one mux add
         assert nc == 1
-        _rowsfirst = bool(_r64o.get("rowsfirst"))   # I39-SLOT6 (inv_i39_patch_slot6.py)
-        F8.__dict__["_i39_rowsfirst"] = _rowsfirst
         if not _rowsfirst:
             _mux_add(F8, c, T, R, s, nb, cubfold, s1)  # (cubfold: s at position 0; s1: none here)
         if cubfold and not s1:
@@ -1643,8 +1649,10 @@ def stage(F8, c, U, cfg):
                     if o.get("cubphase") == "staged" and isinstance(_TABPROG["prog"], list):
                         for b_, given, prog in reversed(_TABPROG["prog"]):   # staged measured clear: the last-computed
                             g_ = c.hmr(bw[b_])                 # bit first, its phase repaid by its own stage program
+                            c.free_([bw[b_]])
                             emit_phase_cond(c, prog, list(zin) + [bw[d] for d in given], g_)   # (it reads the bits
-                        c.free_(bw)                            # still live); 1/2 per AND read by later gates
+                        _take(c, bw)
+                        c.free_(bw)
                     elif o.get("cubphase"):                    # clear the table by measurement; repay each bit's phase by
                         mb2 = [c.hmr(w) for w in bw]           # its own program, conditioned on the outcome (1/2 per AND
                         c.free_(bw)                            # read by later gates; output-only ANDs act as CZ)
@@ -1977,9 +1985,12 @@ def stage(F8, c, U, cfg):
             if _CHI.get("derived"):
                 p1, p2 = _CHI["derived"]
                 g2 = c.hmr(c2)
+                c.free_([c2])
                 emit_phase_cond(c, dict(p2, serial=1), ins7 + [c1], g2)
                 g1 = c.hmr(c1)
+                c.free_([c1])
                 emit_phase_cond(c, dict(p1, serial=1), ins7, g1)
+                _take(c, [c1, c2])
             elif o.get("chiclr"):                      # F3 (twelfth holder): c2 first (given c1), then c1
                 import invsqrt_fw_m7chi as MC
                 g2 = c.hmr(c2)

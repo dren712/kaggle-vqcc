@@ -16,8 +16,9 @@ that kit. The guard-lending design is credited to Almond Labs in the kit.
 Local changes: the build derives the cubic correction, folded word and
 cleanup, Chi, staged witnesses, router, M9 device, carry-pebbling cache,
 and final rotations. Modified modules are marked in their headers:
-- H1 emits and cleans the generated Chi programs and schedules shared
-  products across folded-word outputs.
+- H1 emits and cleans the generated Chi programs, schedules shared
+  products across folded-word outputs, and reuses pending or measured
+  output wires as scratch.
 - The MAIN retire/rebuild code supports staged witnesses in digit convention.
 - R32 does not cache Numba functions imported from a dynamic module.
 - The bounded SAT solver accepts a fixed seed and conflict budget.

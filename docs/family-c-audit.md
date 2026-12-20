@@ -202,13 +202,21 @@ modeled router cost from 121 to 99 by holding 19 controls instead of one.
 The derived q18 rebuild uses 38 ANDs, and w22 uses 31 rather than the
 upstream 6.
 
+Streaming the folded-word outputs as the adder consumes them and reusing
+measured Chi outputs during phase repayment removes the 41-qubit H1 peak.
+The cubic stages also lend pending outputs and release each measured output
+before its phase repayment. The H1 cost drops from 366 to 364, and the
+full circuit peaks at 40 qubits with 1,633.125 expected Toffolis. An H1 cap
+of 38 still emitted 40 qubits with MAIN at 40; reducing both caps to 38
+failed to schedule the digit-23 recreation in MAIN.
+
 ### Official verification
 
 The vendored build in a fresh directory reproduced the verified circuit byte
-for byte (SHA-256 `7fc7602787823e7e5e6867b6efee6f6b557913c63d755a36f6b97fea92724899`).
+for byte (SHA-256 `a793fbd5b5f575f701744ac2883e89d47e2806a48300a0117d5cb79ae204490b`).
 The official verifier, with batch size 6132 and six workers, returned
-`PASS` on 200,540,928 shots: score `76965.94787004191`, 41 qubits,
-1,635.1256503809536 mean Toffolis, 1,877.2182407327296 Toffoli-equivalent,
+`PASS` on 200,540,928 shots: score `75008.73682165648`, 40 qubits,
+1,633.125830189636 mean Toffolis, 1,875.218420541412 Toffoli-equivalent,
 33 rotations, and worst error/tolerance `0.9997111884482361`.
 The new bytes differ from the upstream 39-qubit reference because the
 build uses new programs, routing, and angles and skips the R91 rewrite.
