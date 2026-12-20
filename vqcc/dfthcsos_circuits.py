@@ -475,7 +475,74 @@ def _greedy_paired_products(cross):
     return [(*key, fanout) for key, fanout in products.items() if fanout]
 
 
-def _compile_paired(delta, brot, plan):
+def _cp_step(signs, rng, seeds):
+    """Find a rank-two product by alternating exact block updates."""
+    choices = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], dtype=np.int32)
+    outputs, _, lows = signs.shape
+    best_gain = 0
+    best = None
+    for seed in seeds:
+        low = ((np.array(seed) >> np.arange(1, lows + 1)[:, None]) & 1).astype(np.int32)
+        fanout = np.zeros(outputs, dtype=bool)
+        fanout[rng.integers(outputs)] = True
+        previous = 0
+        for _ in range(8):
+            weights = signs[fanout].sum(axis=0, dtype=np.int32)
+            low_patterns = (low @ choices.T) & 1
+            high = choices[np.argmax(weights @ low_patterns, axis=1)]
+            high_patterns = (high @ choices.T) & 1
+            low = choices[np.argmax(weights.T @ high_patterns, axis=1)]
+            patch = ((high @ low.T) & 1).astype(bool)
+            gains = signs[:, patch].sum(axis=1, dtype=np.int32)
+            fanout = gains > 0
+            gain = int(gains[fanout].sum())
+            if gain > best_gain:
+                best_gain = gain
+                best = (fanout, patch)
+            if gain <= previous:
+                break
+            previous = gain
+    return best
+
+
+def _cp_paired_products(tensor):
+    """Keep the cheapest exact finish of a greedy paired-CP residual path."""
+    high_count = tensor.shape[1]
+
+    def finish(residual):
+        return _paired_products([_bit_rows(v.T) for v in residual], high_count)
+
+    def mask(bits):
+        return _bit_rows(bits[None, :])[0]
+
+    best = finish(tensor)
+    residual = tensor.copy()
+    prefix = []
+    stale = 0
+    rng = np.random.default_rng(0)
+    low_count = tensor.shape[2]
+    while stale < 8 and len(prefix) + 1 < len(best):
+        limit = 1 << (low_count + 1)
+        seeds = rng.integers(0, limit, size=(8, 2)).tolist()
+        step = _cp_step(2 * residual.astype(np.int32) - 1, rng, seeds)
+        if step is None:
+            break
+        fanout, patch = step
+        residual[fanout] ^= patch
+        terms = [(l << 1, h) for l, h in _rank_terms(_bit_rows(patch.T))]
+        j, p = terms[0]
+        k, q = terms[1] if len(terms) == 2 else (0, 0)
+        prefix.append((j, k, p, q, mask(fanout)))
+        tail = finish(residual)
+        if len(prefix) + len(tail) < len(best):
+            best = prefix + tail
+            stale = 0
+        else:
+            stale += 1
+    return best
+
+
+def _compile_paired(delta, brot, plan, *, tensor=False):
     addresses, batch_size = delta.shape
     address_bits = (addresses - 1).bit_length()
     low_bits, passes = plan
@@ -545,7 +612,11 @@ def _compile_paired(delta, brot, plan):
         bit_tables = [_bit_rows(values) for values in table]
         high_corrections = [values[0] for values in bit_tables]
         low_corrections = [0] * word_bits
-        for j, k, p, q, fanout in _paired_products([values[1:] for values in bit_tables], size):
+        if tensor:
+            products = _cp_paired_products(table[:, 1:, :].transpose(0, 2, 1))
+        else:
+            products = _paired_products([values[1:] for values in bit_tables], size)
+        for j, k, p, q, fanout in products:
             outputs = list(_set_bits(fanout))
             if p and q:
                 a_wires = high_wires(p) + [low[l] for l in _set_bits(k)]
@@ -598,10 +669,10 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
                          low_bits=None):
     """Return the padded XOR-delta circuit family for an integer angle table.
 
-    By default, use the 4-bit paired compiler if it fits in one bank,
-    otherwise use the 3-bit paired compiler or fall back to QROAM.
-    An explicit block_size selects QROAM. Paired mode accepts low_bits=2,
-    3, or 4.
+    By default, choose the cheapest fitting 3- or 4-bit paired split for each
+    circuit, or fall back to QROAM. An explicit block_size selects QROAM.
+    Paired modes accept low_bits=2, 3, or 4. Paired-CP also tries a greedy
+    tensor decomposition before exact finishing.
     """
     words = np.asarray(angle_words)
     brot, batch_size = index(brot), index(batch_size)
@@ -617,20 +688,18 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
     automatic = method is None and block_size is None and low_bits is None
     if method is None:
         method = "qroam" if block_size is not None else "paired"
-    if method not in ("qroam", "bilinear", "paired") or (method != "qroam" and block_size is not None):
-        raise ValueError("use method='qroam', 'bilinear' or 'paired'; block_size is QROAM-only")
-    if low_bits is not None and (method != "paired" or index(low_bits) not in (2, 3, 4)):
+    paired = method in ("paired", "paired-cp")
+    if (not paired and method not in ("qroam", "bilinear")
+            or method != "qroam" and block_size is not None):
+        raise ValueError("use method='qroam', 'bilinear', 'paired' or 'paired-cp'; block_size is QROAM-only")
+    if low_bits is not None and (not paired or index(low_bits) not in (2, 3, 4)):
         raise ValueError("low_bits must be 2, 3, or 4 and is paired-only")
-    if method == "paired":
-        plan = None
-        if low_bits is None:
-            single_bank = _paired_plan(addresses, brot * batch_size, 4)
-            if single_bank is not None and len(single_bank[1]) == 1:
-                plan = single_bank
-        if plan is None:
-            split = 3 if low_bits is None else index(low_bits)
-            plan = _paired_plan(addresses, brot * batch_size, split)
-        if plan is None:
+    if paired:
+        splits = (3, 4) if low_bits is None else (index(low_bits),)
+        splits = dict.fromkeys(min(split, (addresses - 1).bit_length()) for split in splits)
+        plans = [plan for split in splits
+                 if (plan := _paired_plan(addresses, brot * batch_size, split)) is not None]
+        if not plans:
             if not automatic:
                 raise ValueError("paired address basis and scratch exceed the 128-qubit budget")
             method = "qroam"
@@ -643,8 +712,14 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
     deltas = (table if k == 0 else table ^ tables[k - 1] for k, table in enumerate(tables))
     if method == "bilinear":
         return tuple(_compile_bilinear(delta, brot) for delta in deltas)
-    if method == "paired":
-        return tuple(_compile_paired(delta, brot, plan) for delta in deltas)
+    if method in ("paired", "paired-cp"):
+        def cheapest(delta):
+            circuits = (_compile_paired(delta, brot, plan, tensor=method == "paired-cp")
+                        for plan in plans)
+            return min(circuits, key=lambda c: (c.operation_statistics().num_toffoli_like,
+                                                c.num_qubits))
+
+        return tuple(cheapest(delta) for delta in deltas)
     return tuple(_compile_delta(delta, brot, size) for delta in deltas)
 
 
@@ -675,7 +750,7 @@ def main():
     parser.add_argument("--brot", type=int, required=True)
     parser.add_argument("--batch-size", type=int, required=True)
     parser.add_argument("--block-size", type=int)
-    parser.add_argument("--method", choices=("qroam", "bilinear", "paired"),
+    parser.add_argument("--method", choices=("qroam", "bilinear", "paired", "paired-cp"),
                         help="default: paired, with QROAM fallback when the bank does not fit")
     parser.add_argument("--low-bits", type=int, choices=(2, 3, 4))
     args = parser.parse_args()

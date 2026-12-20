@@ -189,11 +189,64 @@ class AngleCompilerTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(recovered, words)
 
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_paired_cp_improves_a_shared_tensor_and_recovers_words(self):
+        rng = np.random.default_rng(9)
+        coefficients = np.zeros((6, 5, 4), dtype=np.uint8)
+        for _ in range(4):
+            fanout = rng.integers(0, 2, 6, dtype=np.uint8)
+            high = rng.integers(0, 2, (5, 2), dtype=np.uint8)
+            low = rng.integers(0, 2, (2, 3), dtype=np.uint8)
+            coefficients[:, :, 1:] ^= fanout[:, None, None] * ((high @ low) & 1)
+        for bit in (1, 2):
+            upper = np.flatnonzero(np.arange(4) & bit)
+            coefficients[:, :, upper] ^= coefficients[:, :, upper ^ bit]
+        words = coefficients.transpose(1, 2, 0).reshape(20, 6)
+        ordinary = build_angle_k_family(words, 1, 6, method="paired", low_bits=2)
+        circuits = build_angle_k_family(words, 1, 6, method="paired-cp", low_bits=2)
+        self.assertEqual(ordinary[0].operation_statistics().num_toffoli_like, 8)
+        self.assertEqual(circuits[0].operation_statistics().num_toffoli_like, 7)
+        recovered, layout, _ = recover_words_from_circuits(
+            circuits, num_vectors=20, num_angles=6, seed=8
+        )
+        np.testing.assert_array_equal(recovered, words)
+        (circuit,) = circuits
+        address = np.tile(np.arange(20), 64)
+        selection = ((address >> np.arange(5)[:, None]) & 1).astype(bool)
+        initial = ((np.repeat(np.arange(64), 20) >> np.arange(6)[:, None]) & 1).astype(bool)
+        sim = km.Simulator(batch_size=len(address), seed=9, debug_print=False)
+        sim.use_same_registers_as(circuit)
+        sim.write_across_shots(layout.selection, selection)
+        for j, register in enumerate(layout.words):
+            sim.write_across_shots(register, initial[j:j + 1])
+        sim.do(circuit)
+        for j, register in enumerate(layout.words):
+            np.testing.assert_array_equal(
+                sim.read_across_shots(register)[0], initial[j] ^ words[address, j]
+            )
+        np.testing.assert_array_equal(sim.read_across_shots(layout.selection), selection)
+        self.assertFalse(np.any(sim.read_phase_flipped_across_shots()))
+        workspace = km.array([km.q(i) for i in range(11, circuit.num_qubits)])
+        self.assertFalse(np.any(sim.read_across_shots(workspace)))
+
+    def test_paired_cp_handles_zero_without_high_bits_and_rejects_excess_width(self):
+        (circuit,) = build_angle_k_family(np.zeros((2, 1), int), 1, 1, method="paired-cp")
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 0)
+        with self.assertRaisesRegex(ValueError, "128-qubit"):
+            build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="paired-cp")
+
     def test_default_uses_paired_when_it_fits_and_qroam_when_it_does_not(self):
         words = np.random.default_rng(6).integers(0, 128, size=(9, 5))
         (default,) = build_angle_k_family(words, 7, 5)
         (paired,) = build_angle_k_family(words, 7, 5, method="paired", low_bits=4)
         self.assertEqual(str(default), str(paired))
+        zeros = np.zeros_like(words)
+        (default,) = build_angle_k_family(zeros, 7, 5)
+        (split3,) = build_angle_k_family(zeros, 7, 5, method="paired", low_bits=3)
+        (split4,) = build_angle_k_family(zeros, 7, 5, method="paired", low_bits=4)
+        self.assertLess(split3.operation_statistics().num_toffoli_like,
+                        split4.operation_statistics().num_toffoli_like)
+        self.assertEqual(str(default), str(split3))
         words = np.random.default_rng(6).integers(0, 1 << 31, size=(41, 3))
         (default,) = build_angle_k_family(words, 38, 3)
         (paired,) = build_angle_k_family(words, 38, 3, method="paired", low_bits=3)
