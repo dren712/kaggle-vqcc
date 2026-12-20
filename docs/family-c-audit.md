@@ -157,7 +157,7 @@ table values, gate lists, fitted angles, or circuit bytes.
 | Active input | Derivation used by the build |
 | --- | --- |
 | Reference targets and cubic table | Integer square-root reference and deterministic per-bin fit over all official inputs; the staged emitter generates the cubic program from those values. |
-| Folded word and cleanup | Enumerate 128 rows from the H1 pair weights and folded carry terms, then interpolate the forward and measurement-cleanup programs. |
+| Folded word and cleanup | Enumerate 128 rows from the H1 pair weights and folded carry terms, then interpolate the forward and measurement-cleanup programs. Factor products with a common prefix and order the stages by the cost of evaluating the resulting terms, not the number of distinct gates. |
 | H1 Chi | Build 105 reachable control patterns from the forward and post-increment arithmetic and interpolate both functions. |
 | q18–q21 and w22 | Grouped Reed–Muller interpolation produces 38/15/6/1 and 31 ANDs respectively; all are replayed on the 3,133,452 modeled inputs. |
 | w23 and w24 | Fixed-seed CaDiCaL search for 5- and 3-AND witnesses, with bounded conflicts and full-domain replay. |
@@ -171,17 +171,40 @@ The earlier restore trace first diverged across the final MAIN undo rather
 than across folded-word cleanup in isolation. The earlier witness set used
 physical `q28`/`q32` references despite changed wire allocation. Replacing
 the MAIN retire/rebuild programs with logical-wire witnesses left no sampled
-mirrored-boundary differences, including H1. The grouped replacement keeps
-the same folded-word programs. This localizes the old failure to the
+mirrored-boundary differences, including H1. That witness replacement kept
+the then-current folded-word programs. This localizes the old failure to the
 retire/rebuild path; it does not isolate one stale reference as the sole cause.
+
+### Source-emission cost profile
+
+The counts below include each region's emitted forward and mirrored
+operations, with measurement-conditioned ANDs weighted at one half. They
+precede Liston's post-emission passes, which reduce the reference further.
+
+| Region | Liston source emit | Initial derived emit | Folded-word factoring |
+| --- | ---: | ---: | ---: |
+| NORM | 95.25 | 95.25 | 95.25 |
+| ROOT | 70 | 70 | 70 |
+| CENTRE | 18 | 18 | 18 |
+| DIV1 | 250 | 250 | 250 |
+| DIV2 | 246 | 246 | 246 |
+| H1 | 195 | 702 | 418 |
+| Final MAIN | 404.125 | 419.875 | 419.875 |
+| END (including router) | 123 | 194 | 194 |
+| Total | 1,401.375 | 1,995.125 | 1,711.125 |
+
+The folded-word change saves 284 expected Toffolis at unchanged width. It
+still emits each output bit separately. The derived router has 61 pairs
+at a modeled cost of 121, versus 59 pairs at cost 99 upstream. The derived
+q18 rebuild uses 38 ANDs, and w22 uses 31 rather than the upstream 6.
 
 ### Official verification
 
 The vendored build in a fresh directory reproduced the verified circuit byte
-for byte (SHA-256 `390122fee099c5ac80d69e393234c04ff72431d9e62a6e29bab4fc2c465fcbdc`).
+for byte (SHA-256 `4cd70004a30c01bc0f5616320dcd95c9d9310cfc18f76da4aff80e0e33b03eb0`).
 The official verifier, with batch size 6132 and six workers, returned
-`PASS` on 200,540,928 shots: score `91725.86455787133`, 41 qubits,
-1,995.1236183767935 mean Toffolis, 2,237.216208728569 Toffoli-equivalent,
+`PASS` on 200,540,928 shots: score `80081.87555589565`, 41 qubits,
+1,711.1238866212886 mean Toffolis, 1,953.2164769730646 Toffoli-equivalent,
 33 rotations, and worst error/tolerance `0.9997111884482361`.
 The new bytes differ from the upstream 39-qubit reference because the
 build uses new programs, routing, and angles and skips the R91 rewrite.

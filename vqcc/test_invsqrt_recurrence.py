@@ -5,7 +5,7 @@ from math import isqrt
 import kickmix as km
 import numpy as np
 
-from vendor.family_c.derive_logic import router as family_c_router, staged
+from vendor.family_c.derive_logic import router as family_c_router, staged, table_stages
 from vqcc.invsqrt_linear import build_circuit as build_linear_circuit
 from vqcc.invsqrt_recurrence import (
     Tape,
@@ -38,6 +38,13 @@ class FamilyCDerivationTests(unittest.TestCase):
         program = staged(spec, group=True)
         self.assertEqual(program["stages"],
                          [dict(gates=[dict(left=[0], right=[1, 2])], internal=0, out=[])])
+
+    def test_serial_table_factors_forward_and_cleanup(self):
+        values = [(((row ^ (row >> 1)) & 2) >> 1) * (row & 1) for row in range(8)]
+        for cleanup in (False, True):
+            self.assertEqual(table_stages(values, 1, cleanup=cleanup, serial=True), [
+                [0, [], dict(gates=[dict(left=[0], right=[1, 2])], outputs=[[3]], serial=1)],
+            ])
 
 
 def read(sim, wires):

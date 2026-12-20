@@ -132,20 +132,29 @@ def flat(rows, n):
     return dict(gates=gates, outputs=[output])
 
 
-def monomials(rows, n):
+def factored_terms(rows, n):
     gates, output = [], []
     prefix = {}
-    for mask in interpolate(rows, n):
-        factors = [i for i in range(n) if mask >> i & 1]
-        if not factors:
-            output.append(-1)
-            continue
-        lhs = factors[0]
+    masks = interpolate(rows, n)
+    remaining = {m for m in masks if m.bit_count() > 1}
+    terms = [[[m.bit_length() - 1]] for m in masks if m.bit_count() <= 1]
+    while remaining:
+        choices = {}
+        for m in sorted(remaining):
+            for i in range(n):
+                if m >> i & 1:
+                    choices.setdefault(m ^ (1 << i), []).append(i)
+        common, factors = max(choices.items(), key=lambda kv: (
+            (len(kv[1]) - 1) * kv[0].bit_count(), -kv[0]))
+        terms.append([[i] for i in range(n) if common >> i & 1] + [factors])
+        remaining.difference_update(common | (1 << i) for i in factors)
+    for factors in terms:
+        lhs = factors[0][0]
         for rhs in factors[1:]:
-            key = (lhs, rhs)
+            key = (lhs, tuple(rhs))
             if key not in prefix:
                 prefix[key] = n + len(gates)
-                gates.append({"left": [lhs], "right": [rhs]})
+                gates.append({"left": [lhs], "right": rhs})
             lhs = prefix[key]
         output.append(lhs)
     return dict(gates=gates, outputs=[output], serial=1)
@@ -164,7 +173,16 @@ def table_stages(values, nout, *, cleanup=False, serial=False):
                 pattern | (sum(((v >> k) & 1) << j for j, k in enumerate(known)) << nin): (v >> bit) & 1
                 for pattern, v in enumerate(values)
             }
-            program = (monomials if serial else flat)(rows, nin + len(known))
+            n = nin + len(known)
+            if serial:
+                program = factored_terms(rows, n)
+                depths = [0] * n
+                for gate in program["gates"]:
+                    depths.append(1 + max(depths[j] for j in gate["left"] + gate["right"]))
+                cost = sum(depths[j] - bool(cleanup and j >= n) for j in program["outputs"][0] if j >= 0)
+            else:
+                program = flat(rows, n)
+                cost = len(program["gates"])
             names = set(range(nin, nin + len(known)))
             used = {
                 j
@@ -180,7 +198,7 @@ def table_stages(values, nout, *, cleanup=False, serial=False):
 
             program["gates"] = [{s: renumber(g[s]) for s in ("left", "right")} for g in program["gates"]]
             program["outputs"] = [renumber(p) for p in program["outputs"]]
-            options.append((len(program["gates"]), bit, [known[j - nin] for j in sorted(used)], program))
+            options.append((cost, bit, [known[j - nin] for j in sorted(used)], program))
         _, bit, given, program = min(options)
         result.append([bit, given, program])
         remaining.remove(bit)
