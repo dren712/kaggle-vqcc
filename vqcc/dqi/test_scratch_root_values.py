@@ -6,11 +6,45 @@ import numpy as np
 
 from scratch_chien import ORDER, WIDTH, emit_value_phase_sweep
 from scratch_key_equation import evaluate, key_equation
+from scratch_polynomial import emit_convolution
 from scratch_root_values import emit_monic_division, value_polynomial
 from test_scratch_chien import BATCH, FIELD, bits, parity
 
 
 class RootValueTests(unittest.TestCase):
+    def test_convolution_into_dirty_output(self):
+        rng = np.random.default_rng(141)
+        n, m = 5, 4
+        size = n + m - 1
+        words = [range(i * WIDTH, (i + 1) * WIDTH) for i in range(n + m + size + 1)]
+        data = rng.integers(0, ORDER + 1, (len(words) - 1, BATCH))
+        data[n - 1, :2] = 0
+        data[n + m - 1, 1] = 0
+        expect = data.copy()
+        for i in range(n):
+            for j in range(m):
+                expect[n + m + i + j] ^= [
+                    FIELD.mul(int(a), int(b))
+                    for a, b in zip(data[i], data[n + j], strict=True)
+                ]
+
+        stream = BytesIO()
+        outcomes = range(WIDTH)
+        emit_convolution(stream, words[:n], words[n:n + m], words[n + m:-1], words[-1], outcomes)
+        circuit = km.Circuit(stream.getvalue().decode("ascii"))
+        sim = km.Simulator(batch_size=BATCH, seed=349, counting_operations=True)
+        sim.use_same_registers_as(circuit)
+        data_regs = km.array([km.q(q) for word in words[:-1] for q in word])
+        sim.write_across_shots(data_regs, bits(data))
+        sim.do(circuit)
+        np.testing.assert_array_equal(sim.read_across_shots(data_regs), bits(expect))
+        self.assertFalse(sim.read_across_shots(km.array([km.q(q) for q in words[-1]])).any())
+        self.assertFalse(sim.read_across_shots(km.array([km.b(b) for b in outcomes])).any())
+        self.assertFalse(sim.read_phase_flipped_across_shots().any())
+        self.assertEqual(circuit.num_qubits, 216)
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 42 * size)
+        self.assertEqual(sim.operation_statistics().num_toffoli_like, 42 * size * BATCH)
+
     def test_values_from_syndromes(self):
         rng = np.random.default_rng(530)
         for weight in range(36):

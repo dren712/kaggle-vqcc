@@ -317,3 +317,31 @@ The next build gate is a reversible evaluation/interpolation
 primitive and its width, followed by the control and restoration
 layout. No hybrid or scratch circuit was assembled for official
 verification in this design check.
+
+## Evaluation/interpolation emitter
+
+`scratch_polynomial.py` evaluates each input at a public field point
+by borrowing its constant-term register, multiplies into one clean
+word, and XORs the corresponding Lagrange interpolation column into
+the output. HMR/CZ erases the product while its operands are still
+live, so the whole primitive costs exactly 42 Toffolis per point
+with no mirrored products. It restores the input polynomials and
+can accumulate into an already populated, disjoint output bank.
+
+| Operand words | Output words | Toffolis | KMX instructions | Allocated wires |
+| ---: | ---: | ---: | ---: | ---: |
+| 5 × 4 | 8 | 336 | 27,058 | 216 |
+| 35 × 35 | 69 | 2,898 | 1,148,587 | 1,680 |
+
+Kickmix matched the first row against independently computed
+products and checked that all phase and scratch corrections cancel.
+The second row is an emitted instruction count. Only 12 quantum
+wires are workspace, but all input and output wires are simultaneously
+allocated in this standalone layout. Directly using the padded
+35 × 35 layout raises the previous 269,209-Toffoli partial budget
+from **0.78317× at 863 wires** to **2.97× at 1,680 wires**, before
+inverses or restoration. The 863-wire row remains a target, not
+a realizable layout for this emitter. To use the faster
+multiplication at the final value-conversion dimensions, the caller
+needs an in-place or reduced-output representation rather than
+allocating three polynomial banks.
