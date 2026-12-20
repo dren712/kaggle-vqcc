@@ -644,10 +644,10 @@ def toggle_main_digit(tape, root, next_sign, target):
     xor(tape, True, next_sign)
 
 
-def phase_route(helpers, *, retime=False):
+def phase_route(helpers, *, compact=False):
     """Schedule the five-reflection ring described by the public family-C generator."""
-    size = 27
-    centres = (2, 6, 2, 0, 26)
+    size = 25 if compact else 27
+    centres = (2, 6, 2, 0, size - 1)
     order = [x for i in range(size // 2) for x in (i, size - 1 - i)] + [size // 2]
     slot = {x: (4 - x) % size for x in range(size)}
     visit = {x: i for i, x in enumerate(order)}
@@ -662,14 +662,21 @@ def phase_route(helpers, *, retime=False):
                 cone |= {(later - wire) % size for wire in cone}
             times = [visit[wire] for wire in cone]
             windows[stage, x, y] = min(times), max(times)
-    last_product = max(visit[x] for x in order if slot[x] in (0, 1, 2, 4, 6))
-    remaining = [
-        helpers - int(not retime or i <= last_product)
-        - (2 if slot[x] in (0, 2, 4, 5, 6, 8) else int(slot[x] < (9 if retime else 10)))
-        for i, x in enumerate(order)
-    ]
+    product_slots = (0, 2, 4, 6)
+    recycle = compact and helpers < 3
+    if compact:
+        scratch = (2 if recycle else 3, 2, 2 if recycle else 3, 1,
+                   2 if recycle else 3, 2, 2 if recycle else 3, 1, 2)
+        remaining = [helpers - (scratch[slot[x]] if slot[x] < len(scratch) else 0)
+                     for x in order]
+    else:
+        remaining = [helpers - 1 - (2 if slot[x] in (*product_slots, 5, 8)
+                                    else int(slot[x] < 10))
+                     for x in order]
     held = set()
-    for key, (start, end) in sorted(windows.items(), key=lambda item: item[1][::-1]):
+    for key, (start, end) in sorted(
+        windows.items(), key=lambda item: (item[1][1], -item[1][0] if compact else item[1][0])
+    ):
         if min(remaining[start:end + 1]) > 0:
             held.add(key)
             for t in range(start, end + 1):
@@ -694,15 +701,12 @@ def phase_angles():
     return [a + b for a, b in zip(base, base_offsets)], [a + b for a, b in zip(wrap, wrap_offsets)]
 
 
-def kickback(tape, word, flags, angles, *, retime=False):
+def kickback(tape, word, flags, angles):
     top = tape.alloc()
     xor(tape, True, top)
     word = [*word, top]
     ring = [word[-i % len(word)] for i in range(len(word))]
-    order, slots, windows, held = phase_route(
-        tape.budget - tape.wires + len(tape.available), retime=retime
-    )
-    last_product = max(i for i, x in enumerate(order) if slots[x] in (0, 1, 2, 4, 6))
+    order, slots, windows, held = phase_route(tape.budget - tape.wires + len(tape.available))
     base, wrap = angles
     a, b, c, d = flags
     controls = ((c, d, True), (c, True), (b, d), (a, b), (a,))
@@ -718,17 +722,47 @@ def kickback(tape, word, flags, angles, *, retime=False):
             tape.gate("ZP", ring[x], base[j])
         if j < len(wrap):
             wrap_phase(tape, ring[x], (a, b, c, d, p), j, wrap[j])
-        if retime and t == last_product:
-            product_into(tape, (b,), (c, d), p, "DROP")
-            tape.free(p)
         for key, (_, end) in reversed(windows.items()):
             if end == t:
                 phase_swap(tape, ring, controls, key, live.pop(key), close=True)
-    if not retime:
-        product_into(tape, (b,), (c, d), p, "DROP")
-        tape.free(p)
+    product_into(tape, (b,), (c, d), p, "DROP")
+    tape.free(p)
     xor(tape, True, top)
     tape.free(top)
+
+
+def compact_kickback(tape, word, flags, angles):
+    """Route the 24 variable quotient bits and one fixed high bit in place."""
+    zero, one, *word = word
+    tape.free(zero)
+    word.append(one)
+    ring = [word[-i % len(word)] for i in range(len(word))]
+    helpers = tape.budget - tape.wires + len(tape.available)
+    order, slots, windows, held = phase_route(helpers, compact=True)
+    base, wrap = angles
+    a, b, c, d = flags
+    controls = ((c, d, True), (c, True), (b, d), (a, b), (a,))
+    live = {}
+    for t, x in enumerate(order):
+        for key, (start, _) in windows.items():
+            if start == t:
+                live[key] = phase_swap(tape, ring, controls, key, tape.alloc() if key in held else None)
+        j = slots[x]
+        tape.gate("ZP", ring[x], base[j])
+        if j < len(wrap):
+            uses_product = j in (0, 1, 2, 4, 6)
+            p = tape.alloc() if uses_product else None
+            if uses_product:
+                product_into(tape, (b,), (c, d), p, "AND")
+            wrap_phase(tape, ring[x], (a, b, c, d, p), j, wrap[j],
+                       recycle=uses_product and j != 1 and helpers < 3)
+            if uses_product:
+                product_into(tape, (b,), (c, d), p, "DROP")
+                tape.free(p)
+        for key, (_, end) in reversed(windows.items()):
+            if end == t:
+                phase_swap(tape, ring, controls, key, live.pop(key), close=True)
+    tape.available.remove(zero)
 
 
 def phase_swap(tape, ring, controls, key, helper, *, close=False):
@@ -768,7 +802,7 @@ def product_into(tape, left, right, target, op):
         xor(tape, q, a)
 
 
-def wrap_phase(tape, wire, flags, slot, angle):
+def wrap_phase(tape, wire, flags, slot, angle, *, recycle=False):
     a, b, c, d, p = flags
     terms = (
         ((a,), (b, c, d, p), (a, b, c, d, p)),
@@ -794,11 +828,18 @@ def wrap_phase(tape, wire, flags, slot, angle):
         control, *signals = parity
     for source in signals:
         xor(tape, source, control)
+    if recycle:
+        product_into(tape, (b,), (c, d), p, "DROP")
+        tape.free(p)
     target = tape.alloc()
     tape.gate("AND", control, wire, target)
     tape.gate("ZP", target, angle)
     tape.gate("DROP", control, wire, target)
     tape.free(target)
+    if recycle:
+        restored = tape.alloc()
+        assert restored == p
+        product_into(tape, (b,), (c, d), p, "AND")
     for source in signals:
         xor(tape, source, control)
     if left:

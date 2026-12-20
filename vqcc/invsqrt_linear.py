@@ -8,10 +8,10 @@ from vqcc.invsqrt_recurrence import (
     Tape,
     add_under_budget,
     centered_root,
+    compact_kickback,
     corrective_division,
     forward_carries,
     frame,
-    kickback,
     normalize,
     xor,
 )
@@ -173,7 +173,7 @@ def reciprocal_word(tape, root, numerator):
 
 
 def arithmetic():
-    tape = Tape(22, 53)
+    tape = Tape(22, 50)
     x = list(range(22))
     flags = normalize(tape, x)
     delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)
@@ -201,23 +201,25 @@ def arithmetic():
 
 
 def phase_angles():
-    base = [0, *(1 << (27 + i) for i in range(1, 27))]
-    wrap = [(1 << (54 + i)) - (base[i] if i < 7 else 0) for i in range(10)]
-    offsets = (
-        0, -5781745, -13202935, -10997933, -36762496, 13172899,
-        17077284, -5986004, 9913113, 7520275, 2971147, -8651759,
-        -28034240, -23090076, 896743, -4931655, -4843755, 16921636,
-        450199, -40772591, -26112180, -22782921, -22565799, 13030811,
-        3164367, 77158035, 176197263, 254968983, 271110372, 1015964130,
-        1879289899, 4733554362, -2225139642, 31479211157, 0, 0, 0,
+    base = (
+        534984837, 1085637518, 2147411606, 4329923638, 8637738253,
+        17166661475, 34377242125, 68720804473, 137451936516, 274891506023,
+        549769068457, 1099494961213, 2199022824850, 4398054604763, 8796104775461,
+        17592229101675, 35184379503330, 70368719981206, 140737498430488, 281474960418518,
+        562949947101499, 1125899956216212, 2251799869360674, 4503599725252159, 9007199463973309,
     )
-    return [a + b for a, b in zip(base, offsets)], [a + b for a, b in zip(wrap, offsets[27:])]
+    wrap = (
+        18014398496667753, 36028796991737667, 72057593799791936, 144115189340624076,
+        288230380507557281, 576460763150317434, 1152921528556526673,
+        1 << 61, 1 << 62, 1 << 63,
+    )
+    return base, wrap
 
 
 def build_circuit():
     tape, word, flags = arithmetic()
     forward = tape.gates[:]
-    kickback(tape, word, flags, phase_angles(), retime=True)
+    compact_kickback(tape, word, flags, phase_angles())
     tape.gates.extend((INVERSE.get(op, op), wires) for op, wires in reversed(forward))
     return tape.circuit()
 

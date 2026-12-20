@@ -99,8 +99,8 @@ corrections, three of them at fixed angles.
 `vqcc/invsqrt_linear.py` extends the centered root to 14 digits and omits the
 higher-order correction. It uses two tapered corrective divisions, then
 drops two low quotient bits from the final divider and fills them with their
-midpoint. The generator uses 33 phase angles refitted over the full input
-domain and emits the circuit entirely from source.
+midpoint. The generator uses 32 non-Clifford phase angles refitted over the
+full input domain and emits the circuit entirely from source.
 
 ```bash
 python -m vqcc.invsqrt_linear invsqrt.kmb
@@ -111,11 +111,11 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots** at
-**94,645.98272852578**: **53 qubits**, **1,551 Toffolis**, and **33 rotations**.
-The worst phase error was **0.884671×** tolerance (rounded up). The score is
-**1.574491×** the public target and **2.80% lower** than the 56-qubit version.
+**94,351.65157662067**: **50 qubits**, **1,660 Toffolis**, and **32 rotations**.
+The worst phase error was **0.877347×** tolerance (rounded up). The score is
+**1.569595×** the public target and **0.31% lower** than the 53-qubit version.
 Two independent generations were byte-identical (SHA-256
-`c0ca90609b8c6e0e36154b128f626ba20c5999b68769c76037355f4ae199983b`).
+`5916533f2b5c79f0d48056a49e1055d354258fd9458c2a5c361aa16682f89f8e`).
 
 The generator overwrites the input in place. These are the persistent lanes
 at stage boundaries, excluding temporary carries:
@@ -130,10 +130,19 @@ at stage boundaries, excluding temporary carries:
 | Final divider output (45) | 24 variable quotient bits, divisor, exponent, 5 lanes needed by the inverse | Two high digits measurement-cleaned during division and rebuilt for phase routing; one affine tail bit never allocated |
 
 When it saves scratch, a divider adder XORs the last carry directly into
-the high sum bit instead of allocating a carry lane. The phase ring also
-materializes three fixed bits and reuses the wrap predicate's lane for
-controlled swaps after its last use. The reverse circuit rebuilds cleared bits
-from the same identities before undoing the divisions.
+the high sum bit instead of allocating a carry lane. The phase stage releases
+the fixed zero and routes the 24 variable digits and the remaining fixed bit
+in place. It computes each wrap predicate only for the phase that uses it and
+then measurement-cleans it. The reverse circuit rebuilds cleared bits from
+the same identities before undoing the divisions.
+
+An exhaustive live-lane replay found that at a budget of 48, both the
+arithmetic and phase now peak at 48 live lanes, with rank 48 at each peak.
+That configuration passed the verifier at one shot per input, but its
+score was 95,185.58551355584: the tighter carry and swap schedules add
+96 Toffolis. At a budget of 45 the unchanged divider still peaks at 47
+and phase at 48, so lowering the allocation budget alone does not get
+this layout to 45 qubits.
 
 Over all official inputs, the 45 lanes after the initial subtraction have no
 affine dependency, including constants. Keeping that divider representation
@@ -145,7 +154,7 @@ phase ring. The affine relations in the initial sign extension and tapered
 tail offered local savings, not 11 interchangeable scratch lanes.
 Even if every residual and scratch lane could be eliminated, keeping the
 24 quotient bits, 12 divisor bits, and four exponent bits materialized at once
-requires 40 lanes. At 1,551 Toffolis that is a cost of 62,040 before rotation
+requires 40 lanes. At 1,660 Toffolis that is a cost of 66,400 before rotation
 synthesis. This bound applies to the current word layout and gate count; it
 does not rule out interleaving digit reconstruction with phase routing or
 changing the front-end precision.
