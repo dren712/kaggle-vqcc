@@ -215,3 +215,105 @@ degree/branch history. Neither the full width nor restoration cost
 is measured. Landing below the apex still needs full key-equation
 and value-conversion emitters with an in-place storage schedule and
 a valid global phase correction.
+
+## Public-apex design check
+
+The executable comparison is against Youichi Wada's public
+`52c16613d889`, not an assumed source build. Its official default
+result was 900 qubits, 318,855 static Toffolis, and 316,059.180078
+mean Toffolis. The byte-aligned local build has the same ordered
+Toffoli operations and guard scopes. Mapping the 318,855 gate
+ordinals to the public apex's 4,096-shot guard trace recovers its
+independent same-seed verifier mean of 316,058.460693. That trace is
+the source for the measured rows below; it is not a new full-salt run.
+
+The public source lineage implements **projective rational
+interpolation**, not a Berlekamp–Massey recurrence. A fixed linear
+map of the syndromes forms node evaluations. A confluent Thiele
+continued fraction consumes value/derivative data at quadratic
+extension-field nodes. It stores linear heads and a projective
+carry, then synthesizes the locator/numerator pair with
+`(N,D) <- (D, q_i N + P_i D)`. The source models differ in their
+endpoint and exceptional-pivot handling. For scale, the older
+v12 model's `seed_and_synthesis` schedules 663 base-field products
+for its synthesis alone; the v8 model's `extractor_old` lists 456
+quadratic-extension products for the complete ordinary extraction
+path, plus inverses, before endpoint passes and synthesis. These
+are **model counts**, not calibrated product counts for the apex.
+
+For values the source lineage converts the whole pair before
+scanning: solve a Bézout system for `(D,D')`, exploiting the
+characteristic-two even/odd split to reduce it to a half-degree
+Euclidean solve with two payloads. A Horner transform yields
+`R = N/D' mod D`; a variant folds an additional public factor
+into the scan coefficients. Known position-dependent geometry is
+absorbed into the classical masks. Thus the root/value sweep
+evaluates two polynomials by linear maps and tests the locator;
+it does **not** run a field inverse per root. The source return
+reconstructs the old representation, including recovering heads
+as endpoint quotients, undoes the value conversion, and pays
+measurement-dependent quotient/product phases. It is neither a
+pure time reversal of the instruction list nor a free HMR reset
+of the decoded state.
+
+These algorithm identifications are supported by the upstream
+mathematical models (`dqi_v8/v8_model.py`: `extractor_old`, `synth`,
+`native_return`; `dqi_math/model.py`: `conversion`, `horner_R`;
+and the source-to-scan `fusion_hook.py` / `emit_finish_member.py`
+in the Liston source snapshot). They explain the source family,
+not every optimized circuit block. The gate trace does **not**
+uniquely identify the individual field operations: fused tensors,
+different field sizes, zero tests, and phase repayments overlap.
+In particular, dividing a Toffoli total by 42 does not count field
+products. The best available split is:
+
+| Logical work | Public source / apex evidence | Scratch pricing on the 256-shot draw |
+| --- | --- | --- |
+| Syndrome transform | Fixed linear transform; no field products. Gauges and register setup have 0 Toffolis. | Verifier supplies the syndrome; 0 Toffolis. |
+| Key equation and evaluator | Projective confluent Thiele heads, endpoint jets and rational synthesis. Combined with value preparation: **126,876 static / 126,782.13 mean** before the first ordinary root cell. | Fraction-free BM plus evaluator: **3,777.73 products / 158,664.52 mean-equivalent Toffolis**, excluding inverses and branch logic. |
+| Value conversion | Half-degree two-payload Bézout factorization and scan-coordinate conversion. The last **32,771 static / 32,756.55 mean** before the root cells is the prefix of the mixed assembly stage, not a complete standalone conversion bill; it is included in the previous row. | Half-degree Bézout, schoolbook products: **2,650.94 products / 111,339.54 mean-equivalent Toffolis**, plus 17.79 unpriced inverses. |
+| Ordinary roots and mask phase | **4,024** identified `q81` cells, 10 CCX plus 1 CCZ each, followed by HMR/CZ correction. **44,264 static / 44,180.39 mean** (40,163.99 CCX + 4,016.40 CCZ); no field multiply in these cells. Special-position handling is not isolated by this row. | Full 4,095-site sweep: **0 field products / 45,045 Toffolis**, 863 wires for the coefficient-and-phase layout alone. |
+| Post-scan and restoration | **147,715 static / 145,095.94 mean** after the identified sweep, including **106,832.22 mean** in the final return blob. In the aligned local return, 202 windows have 24 input dimensions, 12 output dimensions and 42 CCX, consistent with standalone base-field products; this is a shape census, not a complete product count. | Local bilinear HMR cleanup works with live operands; global reversible control, value conversion and syndrome restoration are unpriced. |
+| **Total** | **318,855 static / 316,058.46 matched mean**. | **315,049.05** partial projected mean, **0.91653×** at an assumed 863 wires, before the missing work. |
+
+### Hybrid price and decision
+
+At unchanged apex mean and zero errors, 863 wires would cost
+**0.91947×** the apex. Substituting the scratch sweep's gate count
+for the identified guarded cells gives **0.92198×** as a count-only
+proxy. It leaves about **9,630 mean Toffolis** for all additional
+work while staying under 0.95×. This comparison does not establish
+that the phase cells have interchangeable coordinates, masks, or
+phase debts. The 863-wire phase layout uses **11** scratch wires
+with 71 field words, not the earlier **23**-scratch kernel. Adding
+23 scratch to those same 852 coefficient wires gives **875**,
+even without another separate value word. The unchanged-arithmetic
+875-wire price is **0.94522×**, or **0.94780×** with the same sweep
+proxy.
+
+The proposed hybrid has no demonstrated 863-wire schedule. Applying
+the existing conservative liveness census at that threshold finds
+42,397,692 aligned KMX lines above 863, including 10,375,118 before
+field 2 ends and 23,276,438 after the identified sweep. The forward
+and final return each have 900-wire peaks independent of the root
+cell. The local 84-CCX update still needs 72 wires around a supplied
+inverse and demonstrates no way of reusing 37 of the native wires.
+The tested native root-cell contraction removes just one scratch
+wire (10 to 9), adds about 2,009 mean Toffolis over the scan, and
+does not fix the other peaks. With 900 wires still required elsewhere,
+that isolated change prices at **1.00636×**. These checks disprove
+a drop-in width reduction, not a full native reschedule.
+
+**Continue the scratch arithmetic line; do not build the hybrid by
+substituting 863 into the native score.** Replacing schoolbook
+convolutions in the existing half-degree conversion with evaluation
+at public points and linear interpolation schedules one product
+per point (or retains schoolbook for shorter cases). Repricing the
+same 256-sample draw that way reduces mean scheduled convolution
+products from 1,424.52 to 333.07. Keeping division unchanged brings
+the partial total to **269,208.52 mean-equivalent Toffolis**, or
+**0.78317×** at 863 wires, before inverses, allocation, and restore.
+The next build gate is a reversible evaluation/interpolation
+primitive and its width, followed by the control and restoration
+layout. No hybrid or scratch circuit was assembled for official
+verification in this design check.
