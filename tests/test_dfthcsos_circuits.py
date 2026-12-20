@@ -235,6 +235,41 @@ class AngleCompilerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "128-qubit"):
             build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="paired-cp")
 
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_mixed_coordinates_improve_translated_table_for_arbitrary_words(self):
+        rng = np.random.default_rng(0)
+        row = rng.integers(0, 8, (16, 1))
+        shifts = rng.integers(0, 16, 9)
+        words = row[np.arange(16)[None, :] ^ shifts[:, None]].reshape(-1, 1)
+        (baseline,) = build_angle_k_family(words, 3, 1, method="paired", low_bits=4)
+        (circuit,) = build_angle_k_family(words, 3, 1, method="paired-mixed", low_bits=4)
+        self.assertEqual(baseline.operation_statistics().num_toffoli_like, 24)
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 18)
+        recovered, layout, _ = recover_words_from_circuits(
+            [circuit], num_vectors=len(words), num_angles=1, seed=5
+        )
+        np.testing.assert_array_equal(recovered, words)
+        address = np.tile(np.arange(len(words)), 8)
+        selection = ((address >> np.arange(8)[:, None]) & 1).astype(bool)
+        initial = np.repeat(np.arange(8), len(words))
+        sim = km.Simulator(batch_size=len(address), seed=7, debug_print=False)
+        sim.use_same_registers_as(circuit)
+        sim.write_across_shots(layout.selection, selection)
+        sim.write_across_shots(layout.words[0], ((initial >> np.arange(3)[:, None]) & 1).astype(bool))
+        sim.do(circuit)
+        actual = (1 << np.arange(3)) @ sim.read_across_shots(layout.words[0]).astype(int)
+        np.testing.assert_array_equal(actual, initial ^ words[address, 0])
+        np.testing.assert_array_equal(sim.read_across_shots(layout.selection), selection)
+        self.assertFalse(np.any(sim.read_phase_flipped_across_shots()))
+        workspace = km.array([km.q(i) for i in range(11, circuit.num_qubits)])
+        self.assertFalse(np.any(sim.read_across_shots(workspace)))
+
+    def test_mixed_coordinates_preserve_zero_and_reject_excess_width(self):
+        (circuit,) = build_angle_k_family(np.zeros((2, 1), int), 1, 1, method="paired-mixed")
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 0)
+        with self.assertRaisesRegex(ValueError, "128-qubit"):
+            build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="paired-mixed")
+
     def test_default_uses_paired_when_it_fits_and_qroam_when_it_does_not(self):
         words = np.random.default_rng(6).integers(0, 128, size=(9, 5))
         (default,) = build_angle_k_family(words, 7, 5)
