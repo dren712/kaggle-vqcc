@@ -386,7 +386,7 @@ def _paired_plan(addresses, word_bits, low_bits):
     low_count = 1 << low_bits
     high_count = (addresses + low_count - 1) // low_count
     low_workspace = low_count - 1 - low_bits
-    budget = MAX_QUBITS - address_bits - word_bits - low_workspace - 2
+    budget = MAX_QUBITS - address_bits - word_bits - low_workspace
     passes = _paired_passes(high_count, address_bits - low_bits, budget) if budget >= 0 else None
     return (low_bits, passes) if passes is not None else None
 
@@ -657,8 +657,7 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False, previous=No
     selection = list(builder.create_quantum_register(address_bits, "selection"))
     output = [q for j in range(batch_size)
               for q in builder.create_quantum_register(brot, f"word_{j}")]
-    work = list(builder.alloc_qubits(low_workspace + 2 + max(p[3] for p in passes)))
-    tmp_a, tmp_b = work[low_workspace:low_workspace + 2]
+    work = list(builder.alloc_qubits(low_workspace + max(p[3] for p in passes)))
     high_selection = selection[low_bits:]
 
     def low_reuse(shift):
@@ -706,7 +705,7 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False, previous=No
     if not search_translation:
         low = monomials(selection[:low_bits], low_count, True, iter(work[:low_workspace]), low_computed)
     for rows, free_bits, fixed_bits, _ in passes:
-        pool = iter(work[low_workspace + 2:])
+        pool = iter(work[low_workspace:])
         prefix = True
         negated = []
         computed = []
@@ -772,27 +771,48 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False, previous=No
             else:
                 a_wires = high_wires(p or q)
                 b_wires = [low[l] for l in _set_bits(j if p else k)]
-            a = a_wires[0] if len(a_wires) == 1 else tmp_a
-            b = b_wires[0] if len(b_wires) == 1 else tmp_b
-            if a is tmp_a:
-                for q in a_wires:
-                    builder.cx(q, a)
-            if b is tmp_b:
-                for q in b_wires:
-                    builder.cx(q, b)
             target, *copies = [output[m] for m in outputs]
+            # A constant-one wire becomes an X on the summed form.
+            a_flip = any(q is True for q in a_wires)
+            b_flip = any(q is True for q in b_wires)
+            a_wires = [q for q in a_wires if q is not True]
+            b_wires = [q for q in b_wires if q is not True]
+            if set(a_wires) == set(b_wires):
+                # A form times itself is the form; times its complement, zero.
+                if a_flip == b_flip:
+                    for m in outputs:
+                        for q in a_wires:
+                            builder.cx(q, output[m])
+                        if a_flip:
+                            builder.x(output[m])
+                continue
+            # Sum each form into one of its own wires. The wire holding the
+            # first sum must not feed the second.
+            if set(b_wires) <= set(a_wires):
+                a_wires, b_wires, a_flip, b_flip = b_wires, a_wires, b_flip, a_flip
+            b = next(q for q in b_wires if q not in a_wires)
+            a = next((q for q in a_wires if q is not b), True)
+            b_rest = [q for q in b_wires if q is not b]
+            a_rest = [q for q in a_wires if q is not a]
+            for q in b_rest:
+                builder.cx(q, b)
+            for q in a_rest:
+                builder.cx(q, a)
+            flips = [q for q, flip in ((a, a_flip), (b, b_flip)) if flip and q is not True]
+            for q in flips:
+                builder.x(q)
             # Conjugating the product with CNOTs spreads only its XOR delta.
             for q in copies:
                 builder.cx(target, q)
             builder.ccx(a, b, target)
             for q in copies:
                 builder.cx(target, q)
-            if b is tmp_b:
-                for q in b_wires:
-                    builder.cx(q, b)
-            if a is tmp_a:
-                for q in a_wires:
-                    builder.cx(q, a)
+            for q in flips:
+                builder.x(q)
+            for q in a_rest:
+                builder.cx(q, a)
+            for q in b_rest:
+                builder.cx(q, b)
         for m, (hi, lo) in enumerate(zip(high_corrections, low_corrections)):
             for q in high_wires(hi):
                 builder.cx(q, output[m])
