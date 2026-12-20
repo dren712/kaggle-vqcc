@@ -369,3 +369,46 @@ The value reciprocal frequency comes from the scalar schedule;
 a measured coherent schedule. None of these rows allocates the
 required whole-circuit storage or clears the exposed reciprocals
 and degree history.
+
+## Coherent degree and return costs
+
+`scratch_degree.py` computes a one-hot degree flag, including a
+separate zero-polynomial flag, and can route the leading coefficient
+to a fixed word under those quantum flags. For a bank of 36 words,
+Kickmix measured **432 Toffolis** for degree detection and **420**
+for the controlled routing, in either direction, at **480 wires**
+including the coefficient bank. Routing back before clearing the
+flags restores the whole input. This is not a mechanism to clear
+old flags after taking an irreversible degree drop; nor can
+coherent routing make the following field operations execute only
+on selected shots.
+
+The running projection crosses the apex with a straightforward
+rescan in every key-equation round:
+
+| Illustrative partial budget at assumed 863 wires | Mean-equivalent Toffolis | Projected ratio |
+| --- | ---: | ---: |
+| Eval/interpolation and forward reciprocals, no coherent control | 287,644.22 | 0.83680× |
+| Above plus one 36-word degree scan and clear per round (70 rounds) | 348,124.22 | 1.01275× |
+| Above plus routing and un-routing the leading word per round | 406,924.22 | 1.18381× |
+
+Those are priced schedules, not lower bounds. They still omit the
+key-equation arithmetic's extra gates needed to replace the scalar
+input-dependent loops with a coherent schedule. Keeping the degree
+encoded and updating it from the pivot state may avoid full
+rescans; the live history and its cleanup would need to be priced.
+
+`emit_erase_convolution` forms one concrete return primitive. It
+measures a pure product bank in the X basis, applies the transpose
+of the interpolation map to the classical outcomes, and pays the
+resulting quadratic phase on the still-live operands. Kickmix
+verified a four-word product-bank erase with **0 Toffolis**, no
+quantum scratch beyond the operands and bank being erased, and
+no residual phase. This can put the phase on syndrome words
+when those words are the operands. It is not a license to
+measure arbitrary nonlinear decoder state: after overwritten
+operands or branch decisions are lost, the outcome-dependent
+phase must be re-expressed in retained registers or those
+operands must be reconstructed. Global syndrome restoration,
+reciprocal-output disposal, and the full key/Bezout control
+schedules are not assembled, and no official salt was run.

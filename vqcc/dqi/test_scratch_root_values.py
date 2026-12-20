@@ -6,7 +6,7 @@ import numpy as np
 
 from scratch_chien import ORDER, WIDTH, emit_value_phase_sweep
 from scratch_key_equation import evaluate, key_equation
-from scratch_polynomial import emit_convolution
+from scratch_polynomial import emit_convolution, emit_erase_convolution
 from scratch_root_values import emit_monic_division, value_polynomial
 from test_scratch_chien import BATCH, FIELD, bits, parity
 
@@ -44,6 +44,36 @@ class RootValueTests(unittest.TestCase):
         self.assertEqual(circuit.num_qubits, 216)
         self.assertEqual(circuit.operation_statistics().num_toffoli_like, 42 * size)
         self.assertEqual(sim.operation_statistics().num_toffoli_like, 42 * size * BATCH)
+
+    def test_erase_product_bank_on_live_inputs(self):
+        rng = np.random.default_rng(252)
+        lhs, rhs, product = ([range(i * WIDTH, (i + 1) * WIDTH) for i in group]
+                             for group in (range(2), range(2, 5), range(5, 9)))
+        data = rng.integers(0, ORDER + 1, (5, BATCH))
+        values = np.zeros((4, BATCH), dtype=int)
+        for i in range(2):
+            for j in range(3):
+                values[i + j] ^= [FIELD.mul(int(a), int(b))
+                                  for a, b in zip(data[i], data[2 + j], strict=True)]
+        outcomes = [range(i * WIDTH, (i + 1) * WIDTH) for i in range(4)]
+        masks = range(4 * WIDTH, 5 * WIDTH)
+        stream = BytesIO()
+        emit_erase_convolution(stream, lhs, rhs, product, outcomes, masks)
+        circuit = km.Circuit(stream.getvalue().decode("ascii"))
+        sim = km.Simulator(batch_size=BATCH, seed=11, counting_operations=True)
+        sim.use_same_registers_as(circuit)
+        inputs = km.array([km.q(q) for word in (*lhs, *rhs) for q in word])
+        payload = km.array([km.q(q) for word in product for q in word])
+        sim.write_across_shots(inputs, bits(data))
+        sim.write_across_shots(payload, bits(values))
+        sim.do(circuit)
+        np.testing.assert_array_equal(sim.read_across_shots(inputs), bits(data))
+        self.assertFalse(sim.read_across_shots(payload).any())
+        self.assertFalse(sim.read_across_shots(km.array([km.b(b) for b in range(masks.stop)])).any())
+        self.assertFalse(sim.read_phase_flipped_across_shots().any())
+        self.assertEqual(circuit.num_qubits, 108)
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 0)
+        self.assertEqual(sim.operation_statistics().num_toffoli_like, 0)
 
     def test_values_from_syndromes(self):
         rng = np.random.default_rng(530)
