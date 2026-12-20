@@ -159,6 +159,29 @@ synthesis. This bound applies to the current word layout and gate count; it
 does not rule out interleaving digit reconstruction with phase routing or
 changing the front-end precision.
 
+### Family-C inverse-square-root generator
+
+The Apache-2.0 [Family-C adaptation](vendor/family_c/NOTICE) builds the circuit
+from source. It derives the Boolean programs, routing, and fitted angles rather
+than loading the published circuit or its saved witnesses. See the
+[source and eligibility audit](docs/family-c-audit.md).
+
+With Python 3.10 and the official verifier data installed, run:
+
+```bash
+python -m pip install -r vendor/family_c/requirements.txt
+python vendor/family_c/build_derived.py public/family-c
+python vendor/family_c/build_derived.py public/family-c-repeat
+diff -s public/family-c/invsqrt.kmb public/family-c-repeat/invsqrt.kmb
+bash scripts/verify_invsqrt.sh public/family-c/invsqrt.kmb --batch-size 6132 --max-workers 6
+```
+
+The build directories must not already exist. The official verifier passed on
+all **200,540,928 shots** at **91,725.86455787133**, with **41 qubits**,
+**1,995.12 mean Toffolis**, and **33 rotations**. The rebuilt KMB matches
+the verified artifact byte for byte. This improves on the 50-qubit generator
+above but does not beat the public apex.
+
 ## Score
 
 Score = geometric mean over tasks of `reference_cost / cost`.
@@ -174,4 +197,5 @@ The public leaderboard top is 36.40, so the product of ratios has to improve abo
 ## Prize eligibility
 
 The host requires winners to provide a generator that reproduces the exact submitted circuits. Public `.kmb`
-files are only used here as a baseline; the generators under `vqcc/` are the path to an eligible submission.
+files are only used here as a baseline; submitted circuits must be rebuildable
+from the corresponding generator.

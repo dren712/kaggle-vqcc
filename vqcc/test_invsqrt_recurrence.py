@@ -5,6 +5,7 @@ from math import isqrt
 import kickmix as km
 import numpy as np
 
+from vendor.family_c.derive_logic import router as family_c_router, staged
 from vqcc.invsqrt_linear import build_circuit as build_linear_circuit
 from vqcc.invsqrt_recurrence import (
     Tape,
@@ -16,6 +17,27 @@ from vqcc.invsqrt_recurrence import (
     phase_angles,
     reciprocal_coordinates,
 )
+
+
+class FamilyCDerivationTests(unittest.TestCase):
+    def test_router_is_exact(self):
+        net = family_c_router()
+        self.assertEqual(sum(map(len, net["layers"])), 61)
+        for shift in range(16):
+            order = list(range(26))
+            for layer in net["layers"]:
+                for a, b, mask in layer:
+                    if (shift & mask).bit_count() % 2:
+                        order[a], order[b] = order[b], order[a]
+            self.assertEqual(order, [(j - shift) % 26 for j in range(26)])
+
+    def test_grouped_reed_muller_shares_a_factor(self):
+        spec = dict(rows=8, inputs=[dict(name=n, tt=c) for n, c in
+                                   zip("abc", ("aa", "cc", "f0"))],
+                    target="28", target_name="out")
+        program = staged(spec, group=True)
+        self.assertEqual(program["stages"],
+                         [dict(gates=[dict(left=[0], right=[1, 2])], internal=0, out=[])])
 
 
 def read(sim, wires):

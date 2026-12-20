@@ -1,0 +1,27 @@
+Family-C inverse-square-root generator, licensed under Apache License 2.0.
+
+Sources:
+- Matt Liston's verified three-task generator kit:
+  https://www.kaggle.com/datasets/mliston/vqcc-milestone-generators-32-30740
+- Team ThemBones, version 2:
+  https://www.kaggle.com/datasets/danishlynxthembones/vqcc-thembones-milestone-generators
+- Syed Asad Ali:
+  https://www.kaggle.com/datasets/syed3000/vqcc-own-circuit-portfolio
+
+See LICENSE and licenses/ for the preserved notices, credits, and Syed Asad
+Ali's license. tools/m9spec.py is from Matt Liston's kit. The remaining
+vendored Python modules are from the ThemBones release as distributed in
+that kit. The guard-lending design is credited to Almond Labs in the kit.
+
+Local changes: the build derives the cubic correction, folded word and
+cleanup, Chi, staged witnesses, router, M9 device, carry-pebbling cache,
+and final rotations. Modified modules are marked in their headers:
+- H1 emits and cleans the generated Chi programs.
+- The MAIN retire/rebuild code supports staged witnesses in digit convention.
+- R32 does not cache Numba functions imported from a dynamic module.
+- The bounded SAT solver accepts a fixed seed and conflict budget.
+- The emitter and helper modules run from the vendored tree; Kickmix is
+  installed separately. The angle tooling fits freshly emitted circuits.
+
+The source recipe replaces the upstream post-processed 39-qubit schedule;
+it does not apply R91 split-debt or depend on its saved terms.

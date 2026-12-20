@@ -1,0 +1,6 @@
+kaggle-vqcc includes an Apache-2.0 adaptation of the Family-C inverse-square-root
+generator from Matt Liston's Kaggle release:
+https://www.kaggle.com/datasets/mliston/vqcc-milestone-generators-32-30740
+
+The upstream generator is by Team ThemBones, derived from Syed Asad Ali's
+generator. See vendor/family_c/NOTICE for upstream notices and local changes.
