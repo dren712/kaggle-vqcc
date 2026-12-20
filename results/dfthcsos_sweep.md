@@ -14,12 +14,15 @@ float64 and do not include angular quantization.
 | 9 | 127 | 45 | 0 | 6000 | 0 | warm from 2000-step row, sparsity 1e-5 | 3.895500 | 42.925064 | 32.444156 | 53.202072 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 6000-step row, sparsity 3e-6 | 3.895500 | 32.444156 | 25.121324 | 51.752035 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, sparsity 1e-6 | 3.895500 | 25.121324 | 22.782202 | 52.071213 |
+| 9 | 127 | 45 | 0 | 16000 | 0 | warm from 1e-6 row, sparsity 3e-7 | 3.895500 | 22.782202 | 21.267387 | 52.775359 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, joint offsets, sparsity 1e-6 | 3.895500 | 25.121324 | 25.157698 | 50.653603 |
 | 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
 | 9 | 127 | 50 | 2 | 11000 | 600 | spectral, sparsity 5e-6 | 2.296247 | 1501.511761 | 29.913901 | 52.454551 |
 | 9 | 192 | 50 | 0 | 3000 | 400 | spectral | 2.296247 | 958.300160 | 32.475180 | 104.599175 |
 | 10 | 127 | 45 | 1 | 10500 | 500 | spectral, sparsity 5e-6 | 2.296247 | 1462.269326 | 27.289689 | 52.229232 |
+| 10 | 127 | 45 | 0 | 10000 | 0 | expanded 1e-6 apex row, sparsity 7e-7 | 2.296247 | 22.782202 | 21.809833 | 52.074223 |
 | 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
+| 12 | 160 | 45 | 0 | 10000 | 0 | expanded 1e-6 apex row, sparsity 7e-7 | 0.864122 | 22.782202 | 17.680975 | 52.251019 |
 | 16 | 200 | 45 | 0 | 3500 | 500 | spectral | 0.327567 | 797.910616 | 23.720532 | 97.103003 |
 | 16 | 200 | 45 | 0 | 2500 | 0 | warm from 3500-step row | 0.327567 | 23.720532 | 18.820176 | 96.373347 |
 | 16 | 200 | 45 | 0 | not retained | 0 | warm from gauge-polished archive, sparsity 3e-6 | 0.327566 | 19.061637 | 18.333314 | 53.914861 |
@@ -247,6 +250,48 @@ To rebuild, use the preceding commands with the archive
 `a19e69a41ffe242f349b2b9e9779ec000148f5f8d8cb3e598e051cd383c811b9`;
 the verifier digest is
 `d09a70a63203a89967a6cff7f8deef0adc80b6a3a3d9fbd809eddfebec88b2ff`.
+
+### Verified intermediate shape: (12,160,45)
+
+To warm-start the two expanded shapes in the table, copy the leaves and
+weights of the `(9,127,45)` sparsity-`1e-6` fit into the first 9
+blocks and 127 leaves of the new arrays. Fill the remaining leaves
+from the corresponding positions in the continuous sparse fallback
+and set their weights to zero. This preserves the initial Gram matrix.
+
+The `(12,160,45)` continuation reached 17.680975 mHa continuous error₂
+and λ_eff = 52.251019. Rounding on the balanced tree and recomputing
+the one-body eigenvectors from the decoded leaves gave the following
+results on PR #3 head `2a44f6d`:
+
+| brot | J | Error₁ (mHa) | Error₂ (mHa) | λ_eff | Toffolis | Qubits | Verified cost |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 12 | 8 | 3.278800 | 23.413503 | 52.371824 | — | — | Failed word accuracy |
+| 13 | 8 | 1.818726 | 19.479335 | 52.290371 | 60,835 | 798 | 2,538,505,609.0262837 |
+| 14 | 7 | 0.832928 | 18.038032 | 52.271658 | 55,081 | 792 | **2,280,306,769.5023994** |
+
+Both verified runs used 127,744 shots. The 14-bit result is 30.7%
+below the previous best, but still 9.34× the public apex cost. To
+rebuild the exact circuits:
+
+```bash
+mkdir -p intermediate/dfthcsos
+cp results/dfthcsos_r12_b160_c45_b14_submission.npz intermediate/dfthcsos/submission.npz
+python -m vqcc.dfthcsos_circuits intermediate/dfthcsos/submission.npz intermediate/dfthcsos \
+  --brot 14 --batch-size 7
+python -m vqcc.verify_all intermediate --tasks dfthcsos
+```
+
+The archive SHA-256 is
+`4f256de178c3c4d8ab4d889d0fdea987e6b7cefdad4b48a95bd5d35569cdf8ce`;
+the verifier digest is
+`8b1d27a366171c417551d6252381d3af22e16401799e6a41cf7d524dcbeb1d48`.
+
+A separate `(16,200,45)` trial (seed 0, 300 L-BFGS iterations, no
+Adam warmup, sparsity `3e-6`, warm from the continuous sparse fallback)
+reached 17.877353 mHa continuous error₂. At 12 bits, rounding gave
+22.832157 mHa; fixed-word refitting reduced that to 20.344290 mHa
+at λ_eff = 59.992097, still outside the accuracy limit.
 
 ### Seven-bit fitting experiment
 
