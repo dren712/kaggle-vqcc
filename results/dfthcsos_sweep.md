@@ -1,0 +1,126 @@
+# FeMoCo DF-THC sweep
+
+Runs used a Tesla T4 (driver 580.196.07), Python 3.10, PyTorch 2.5.1+cu121,
+NumPy 2.2.6, SciPy 1.15.3, and kickmix 1.0.0. The reference is the
+competition archive's FCIDUMP and fixed shifts. Continuous metrics are
+float64 and do not include angular quantization.
+
+| R | B | C | Seed | L-BFGS budget | Adam steps | Start | Rank floor (mHa) | Initial error₂ (mHa) | Continuous error₂ (mHa) | Continuous λ_eff |
+|--:|--:|--:|--:|--:|--:|:--|--:|--:|--:|--:|
+| 8 | 200 | 48 | 0 | 3000 | 0 | spectral | 4.984117 | 917.609076 | 39.901386 | 105.116022 |
+| 9 | 127 | 45 | 0 | 3000 | 0 | spectral | 3.895500 | 1336.589647 | 53.865432 | 93.965514 |
+| 9 | 127 | 45 | 0 | 2000 | 0 | warm from 3000-step row | 3.895500 | 53.865432 | 42.925064 | 94.858068 |
+| 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
+| 9 | 192 | 50 | 0 | 3000 | 400 | spectral | 2.296247 | 958.300160 | 32.475180 | 104.599175 |
+| 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
+| 16 | 200 | 45 | 0 | 3500 | 500 | spectral | 0.327567 | 797.910616 | 23.720532 | 97.103003 |
+| 16 | 200 | 45 | 0 | 2500 | 0 | warm from 3500-step row | 0.327567 | 23.720532 | 18.820176 | 96.373347 |
+| 80 | 250 | 4 | 0 | 12 | 0 | spectral | 11.743128 | 59.083250 | 48.066294 | 77.384896 |
+| 160 | 152 | 2 | 0 | 1 | 0 | spectral | 11.743128 | 11.743137 | 11.743141 | 117.309157 |
+| 290 | 76 | 1 | 0 | 1 | 0 | spectral | 19.858426 | 19.858426 | 19.858428 | 117.629988 |
+| 300 | 76 | 1 | 0 | 1 | 0 | spectral | 16.697068 | 16.697068 | 16.697070 | 116.299556 |
+| 320 | 48 | 1 | 0 | 1 | 0 | spectral | 11.743128 | 4756.231325 | 4736.114821 | 707.386942 |
+| 320 | 60 | 1 | 0 | 1 | 0 | spectral | 11.743128 | 3112.233989 | 3100.772304 | 542.753934 |
+| 320 | 76 | 1 | 0 | 1 | 0 | spectral | 11.743128 | 11.743128 | 11.743131 | 118.498869 |
+| 320 | 76 | 1 | 0 | 1 | 0 | spectral repeat | 11.743128 | 11.743128 | 11.743131 | 118.498869 |
+| 350 | 76 | 1 | 0 | 1 | 0 | spectral | 7.551698 | 7.551698 | 7.551701 | 117.821966 |
+
+For the near-apex shape the rank floor does not explain the residual:
+the achievable rank-only error is 3.90 mHa, yet two restricted-basis
+optimizations ended at 49–54 mHa. A warm restart improved the 54 mHa run
+to 43 mHa, so it had not exhausted progress. Larger `B` and `C` improved
+the error to 32 mHa. The Adam and non-Adam runs used different
+seeds but had the same spectral starting error; the initializer only uses
+random draws if the pivoted candidates do not fill a block. The runs do not
+distinguish an optimizer limitation from the expressivity of this shape.
+
+The higher-R alternative recovers low residuals by letting one DF mode use
+its own full orbital eigendecomposition (`B=N=76`, `C=1`). With two modes per
+block, `B=152` can represent the union of the two eigendecompositions. This
+nearly attains the spectral floor at initialization; it is not evidence
+that the optimizer escaped the smaller-R plateau. Low error by this route
+comes at the cost of many more rotation rows.
+
+## Quantized circuit screening
+
+These scores use the official resource model and the existing ANGLE circuit
+builder. The screening pass simulates every address in both directions with
+one shot per address; full verification uses 64.
+
+| R | B | C | brot | J | Error₁ (mHa) | Error₂ (mHa) | λ_eff | Total Toffoli | Total qubits | Cost |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 200 | 45 | 15 | 3 | 0.442236 | 19.061637 | 96.392199 | 101536 | 740 | 7,242,585,927.14 |
+| 16 | 200 | 45 | 15 | 6 | 0.442236 | 19.061637 | 96.392199 | 96590 | 785 | 7,308,760,135.42 |
+| 16 | 200 | 45 | 15 | 5 | 0.442236 | 19.061637 | 96.392199 | 109706 | 770 | 8,142,597,957.89 |
+| 16 | 200 | 45 | 14 | 4 | 0.864489 | 19.803496 | 96.336291 | 135638 | 751 | 9,813,213,278.44 |
+| 16 | 200 | 45 | 15 | 2 | 0.442236 | 19.061637 | 96.392199 | 147300 | 725 | 10,293,963,872.01 |
+| 290 | 76 | 1 | 16 | 3 | 0.457629 | 19.946175 | 117.632199 | 597793 | 709 | 49,856,670,898.95 |
+| 320 | 76 | 1 | 15 | 3 | 0.925940 | 12.291495 | 118.503735 | 657857 | 706 | 55,038,709,221.53 |
+| 300 | 76 | 1 | 14 | 4 | 1.713850 | 18.271775 | 116.294320 | 875721 | 717 | 73,020,268,235.56 |
+| 160 | 152 | 2 | 13 | 4 | 3.687204 | 18.611354 | 117.440352 | 934052 | 747 | 81,942,460,564.09 |
+| 320 | 76 | 1 | 17 | 3 | 0.236303 | 11.779114 | 118.499869 | 1227207 | 712 | 103,541,794,877.09 |
+| 320 | 76 | 1 | 19 | 3 | 0.059404 | 11.745469 | 118.500070 | 1227807 | 718 | 104,465,564,984.74 |
+
+The `(16,200,45)` candidate failed the two-body check at brot 13 and 12:
+22.229570 mHa (λ_eff 96.627026) and 30.269163 mHa (λ_eff 96.851658),
+respectively.
+
+## Reproduce the full-verifier passing fit
+
+The official 64-shot-per-address verifier passed `(16,200,45)` with
+`brot=15, J=3` over 209,664 shots. It reported a cost of
+7,242,585,927.14, about 29.7× higher than the public apex's 244.1M.
+This is an accuracy result, not a leaderboard improvement.
+
+```bash
+export OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4
+export PYTHONPATH=.:data/verifiers
+python -m vqcc.dfthcsos_factorize first.npz --backend cuda --continuous-only \
+  --r 16 --b 200 --c 45 --seed 0 --iters 3500 --adam-iterations 500
+python -m vqcc.dfthcsos_factorize r16.npz --backend cuda --continuous-only \
+  --r 16 --b 200 --c 45 --seed 0 --iters 2500 --initial-factors first.npz
+python scripts/evaluate_dfthcsos_fit.py results/dfthcsos_r16_b200_c45.npz candidate/dfthcsos \
+  --brot 15 --batch-size 3
+python -m vqcc.verify_all candidate --tasks dfthcsos
+```
+
+The included continuous factors have SHA-256
+`bd127d55725df2c85f04feb467ef1f6db8b89454d0a85557759b0c63659dbfe0`.
+The exact verified factor and angle-word archive is included as
+`dfthcsos_r16_b200_c45_submission.npz` (SHA-256
+`6de4201be70dca5d881288e1cc8f46327e234d017bb7c760a58c835bd95eeeb0`).
+The full verifier reported submission digest
+`8afae276a0889f1bebf2cc6c45de46c73dedf0aba5a6d538c159c461a3fe51a9`.
+
+## Reproduce the rank-floor fit
+
+```bash
+export OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4
+export PYTHONPATH=.:data/verifiers
+python -m vqcc.dfthcsos_factorize r290.npz --backend cuda --continuous-only \
+  --r 290 --b 76 --c 1 --seed 0 --iters 1 --sparsity 0
+python scripts/evaluate_dfthcsos_fit.py r290.npz candidate-r290/dfthcsos \
+  --brot 16 --batch-size 3
+python -m vqcc.verify_all candidate-r290 --tasks dfthcsos
+```
+
+The rank-290 continuous archive from this run had SHA-256
+`fa591f2992570a1803aed7b96a2186c3536d12a6f93ff6e41489866f63d22135`.
+The rank-290 and rank-320 alternatives were screened with one shot per
+address; their longer reruns were stopped after the lower-cost rank-16
+candidate passed full verification.
+The separate rank-320 reproduction run produced a byte-identical
+archive (SHA-256 `03fb8a81e9e705be212c28fe181aeed57b2589602e986c0b3a1103582dd9a913`).
+For other spectral rows use the dimensions, seed and budgets in the table;
+the high-R runs used `--sparsity 0`, and the remaining runs used the
+default `1e-8`.
+
+## Pre-sweep smoke checks
+
+All smoke fits used `(1,8,3)`, seed 17, 8 L-BFGS iterations and 3 Adam
+steps. The continuous-only CPU run measured 11,392.204471 mHa and
+λ_eff 712.178278; both CUDA repeats measured 11,392.204678 mHa and
+λ_eff 712.178170. The CUDA run through the joint energy optimizer and
+7-bit quantizer measured 11,382.968263 mHa continuously and 11,385.173037
+mHa with the recovered circuit words (quantized λ_eff 712.830135); the
+official verifier rejected that deliberately infeasible smoke candidate.

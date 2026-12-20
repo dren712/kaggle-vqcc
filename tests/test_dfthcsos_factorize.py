@@ -1,3 +1,4 @@
+from importlib.util import find_spec
 import unittest
 
 import numpy as np
@@ -22,6 +23,33 @@ from vqcc.dfthcsos_factorize import (
 
 
 class FactorizationTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
+    def test_torch_gram_fit_is_reproducible_and_reduces_error(self):
+        from vqcc.dfthcsos_torch import fit_gram
+
+        rng = np.random.default_rng(17)
+        target_u = np.array([[[0.6, 0.8], [0.8, -0.6]]])
+        reference = dictionary(target_u)[0].T
+        target = reference @ reference.T
+        u = target_u + 0.1 * rng.normal(size=target_u.shape)
+        w = np.full((1, 2, 2), 0.1, dtype=np.float32, order="F")
+        w[0, 0, 0] = w[0, 1, 1] = 0.8
+
+        def error(rows, weights):
+            x = (weights.swapaxes(-1, -2) @ dictionary(rows)).reshape(-1, 3)
+            return np.linalg.norm(x.T @ x - target)
+
+        for adam_iterations in (0, 3):
+            with self.subTest(adam_iterations=adam_iterations):
+                kwargs = dict(device="cpu", seed=17, adam_iterations=adam_iterations)
+                fit_u, fit_w = fit_gram(u, w, reference, 0, 30, **kwargs)
+                again_u, again_w = fit_gram(u, w, reference, 0, 30, **kwargs)
+                np.testing.assert_array_equal(fit_u, again_u)
+                np.testing.assert_array_equal(fit_w, again_w)
+                self.assertEqual((fit_u.dtype, fit_w.dtype), (np.float64, np.float64))
+                np.testing.assert_allclose(np.linalg.norm(fit_u, axis=-1), 1, atol=1e-14)
+                self.assertLess(error(fit_u, fit_w), 1e-5)
+
     def test_float32_stage_one_matches_full_precision_reference_loss(self):
         rng = np.random.default_rng(17)
         u = rng.normal(size=(2, 3, 3))
