@@ -27,7 +27,7 @@ def allocate(tape, count, initial=False):
 
 def add_signed(tape, sign, source, target, carry=False):
     frame(tape, sign, target)
-    add_under_budget(tape, source, target, carry)
+    add_under_budget(tape, source, target, carry, terminal=True)
     frame(tape, sign, target)
 
 
@@ -99,10 +99,8 @@ def reciprocal_word(tape, root, numerator):
     register = [None] * (shift - bottom) + numerator
     register += subtract_sign_extended(tape, divisor, register[26 - bottom:])
     digits = {}
-    for bit in range(25, bottom - 1, -1):
+    for bit in range(25, bottom, -1):
         offset = bit - bottom
-        if bit < shift:
-            register[offset] = tape.alloc()
         sign = False if bit == 25 else register[offset + width]
         add_signed(tape, sign, divisor, register[offset:offset + width])
         digits[bit] = sign
@@ -113,25 +111,44 @@ def reciprocal_word(tape, root, numerator):
             toggle_digit23(tape, root, register[offset + width - 1], sign)
             tape.free(sign)
 
+    # The zero low lane of row 12 becomes one regardless of the sign.
+    # Skip its allocation and inject its carry directly into the next bit.
+    window = register[1:width]
+    sign = register[width]
+    frame(tape, sign, window)
+    xor(tape, True, sign)
+    add_under_budget(tape, high, window, sign, terminal=True)
+    xor(tape, True, sign)
+    frame(tape, sign, window)
+    digits[bottom] = sign
+
+    first_tail = register[width - 1]
     window = register[:width - 1]
-    sign = register[width - 1]
-    frame(tape, sign, window)
-    xor(tape, True, sign)
-    add_under_budget(tape, high, window, sign)
-    xor(tape, True, sign)
-    frame(tape, sign, window)
-    digits[bottom - 1] = sign
+    add_signed(tape, first_tail, high[1:], window[1:], high[0])
+    digits[bottom - 1] = first_tail
     for bit in range(bottom - 2, drop - 1, -1):
         cut = max(0, taper - bit)
         window = window[-1:] + window[:-1]
         sign = window[0]
-        add_signed(tape, sign, high[cut + 1:], window[cut + 1:], high[cut])
+        src, carry_in = high[cut + 1], high[cut]
+        target = window[cut + 2:]
+        frame(tape, sign, target)
+        # The omitted bit is first_tail XOR carry_in before framing.
+        # The carry is carry_in if the framed first_tail is zero, else src.
+        mark = len(tape.gates)
+        frame(tape, sign, [first_tail])
+        xor(tape, carry_in, src)
+        carry = tape.alloc()
+        tape.gate("AND", first_tail, src, carry)
+        xor(tape, carry_in, carry)
+        xor(tape, carry_in, src)
+        frame(tape, sign, [first_tail])
+        prepare = tape.gates[mark:]
+        add_under_budget(tape, high[cut + 2:], target, carry, terminal=True)
+        tape.undo(prepare)
+        frame(tape, sign, target)
         digits[bit] = sign
 
-    spare = window[-5]
-    xor(tape, digits[bottom - 1], spare)
-    xor(tape, root[taper - 1], spare)
-    tape.free(spare)
     digits[23] = tape.alloc()
     toggle_digit23(tape, root, digits[22], digits[23])
     digits[24] = tape.alloc()
@@ -143,7 +160,7 @@ def reciprocal_word(tape, root, numerator):
 
 
 def arithmetic():
-    tape = Tape(22, 55)
+    tape = Tape(22, 54)
     x = list(range(22))
     flags = normalize(tape, x)
     delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)

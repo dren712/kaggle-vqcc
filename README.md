@@ -111,11 +111,11 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots** at
-**96,897.52924658336**: **55 qubits**, **1,527 Toffolis**, and **33 rotations**.
+**94,811.75598755457**: **54 qubits**, **1,521 Toffolis**, and **33 rotations**.
 The worst phase error was **0.884671×** tolerance (rounded up). The score is
-**1.611947×** the public target and **0.49% lower** than the 56-qubit version.
+**1.577249×** the public target and **2.15% lower** than the 55-qubit version.
 Two independent generations were byte-identical (SHA-256
-`781233804b9c083f55b122821ef7d9ef0710ebec76b66246839df9ace9f5b3de`).
+`1f9e66b074aad6e3985afdb21994fca8ab2497714440a18470d661e9841c3380`).
 
 The generator overwrites the input in place. These are the persistent lanes
 at stage boundaries, excluding temporary carries:
@@ -126,10 +126,12 @@ at stage boundaries, excluding temporary carries:
 | Root (32) | 16-bit centered remainder, 12 variable divisor bits, exponent | Root carry scratch; no separate input copy |
 | First correction (33) | 15 quotient digits, divisor, exponent, 2 residual lanes | One residual bit from a tail sign and a divisor bit |
 | Second correction (34) | 16 numerator bits, divisor, exponent, 2 residual lanes from the first division | One residual bit from a tail sign |
-| Final divider, initial subtraction (45) | 27-bit dividend register, divisor, exponent, 2 residual lanes | High result bits allocated on demand, without sign-extension copies; low zero allocated only when read |
-| Final divider output (45) | 24 variable quotient bits, divisor, exponent, 5 lanes needed by the inverse | Two high digits recycled during division and rebuilt for phase routing; one residual bit cleared from the tail sign and divisor |
+| Final divider, initial subtraction (45) | 27-bit dividend register, divisor, exponent, 2 residual lanes | High result bits allocated on demand, without sign-extension copies |
+| Final divider output (45) | 24 variable quotient bits, divisor, exponent, 5 lanes needed by the inverse | Two high digits recycled during division and rebuilt for phase routing; one affine tail bit never allocated |
 
-The phase ring also materializes three fixed bits and uses scratch for
+When it saves scratch, a divider adder XORs the last carry directly into
+the high sum bit instead of allocating a carry lane. The phase ring also
+materializes three fixed bits and uses scratch for
 controlled swaps and wrapping. The reverse circuit rebuilds cleared bits
 from the same identities before undoing the divisions.
 
@@ -139,7 +141,7 @@ and using only affine lane cleanup cannot reach the 35 qubits needed to beat
 the public target at the current gate count.
 Even if every residual and scratch lane could be eliminated, keeping the
 24 quotient bits, 12 divisor bits, and four exponent bits materialized at once
-requires 40 lanes. At 1,527 Toffolis that is a cost of 61,080 before rotation
+requires 40 lanes. At 1,521 Toffolis that is a cost of 60,840 before rotation
 synthesis. This bound applies to the current word layout and gate count; it
 does not rule out interleaving digit reconstruction with phase routing or
 changing the front-end precision.

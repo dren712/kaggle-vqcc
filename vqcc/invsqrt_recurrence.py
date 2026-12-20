@@ -94,21 +94,49 @@ def majority(tape, a, b, carry, *, in_place=False):
     return out
 
 
-def add(tape, src, dst, carry=False):
+def xor_majority(tape, a, b, carry, target):
+    if type(a) is not int and type(carry) is not int:
+        xor(tape, a if a == carry else b, target)
+    elif type(a) is not int or type(carry) is not int:
+        wire, constant = (carry, a) if type(a) is not int else (a, carry)
+        tape.gate("CCX", wire, b, target)
+        if constant:
+            xor(tape, wire, target)
+            xor(tape, b, target)
+    else:
+        xor(tape, carry, a)
+        xor(tape, carry, b)
+        tape.gate("CCX", a, b, target)
+        xor(tape, carry, a)
+        xor(tape, carry, b)
+        xor(tape, carry, target)
+
+
+def add(tape, src, dst, carry=False, *, terminal=False):
     """Add modulo the destination width, measuring carries after their last use."""
     pairs = list(zip([*src, *([False] * len(dst))], dst))
+    tail = pairs[-2:] if terminal and len(pairs) >= 2 else []
+    if tail:
+        pairs = pairs[:-2]
     sums = []
-    reserved = sum(type(a) is not int for a, _ in pairs[:-1])
+    carries = len(pairs) if tail else len(pairs) - 1
+    reserved = sum(type(a) is not int for a, _ in pairs[:carries])
     for i, (a, b) in enumerate(pairs):
         mark = len(tape.gates)
         slots = tape.budget - tape.wires + len(tape.available)
         next_carry = (
             majority(tape, a, b, carry, in_place=slots <= reserved)
-            if i < len(pairs) - 1 else False
+            if i < carries else False
         )
         reserved -= type(a) is not int
         sums.append((a, b, carry, tape.gates[mark:]))
         carry = next_carry
+    if tail:
+        (a, b), (hi, top) = tail
+        xor(tape, hi, top)
+        xor_majority(tape, a, b, carry, top)
+        xor(tape, a, b)
+        xor(tape, carry, b)
     for a, b, carry, computed in reversed(sums):
         tape.undo(computed)
         xor(tape, a, b)
@@ -181,7 +209,7 @@ def accept_trial(tape, trial):
     tape.gates.extend(trial.gates)
 
 
-def add_under_budget(tape, src, dst, carry=False):
+def add_under_budget(tape, src, dst, carry=False, *, terminal=False):
     limit = max(tape.wires, tape.budget)
     best = trial_tape(tape)
     add(best, src, dst, carry)
@@ -197,6 +225,13 @@ def add_under_budget(tape, src, dst, carry=False):
                 add_segmented(trial, src, dst, carry, sizes)
                 if arithmetic_cost(trial, limit) < arithmetic_cost(best, limit):
                     best = trial
+    if terminal:
+        trial = trial_tape(tape)
+        add(trial, src, dst, carry, terminal=True)
+        def key(candidate):
+            return (*arithmetic_cost(candidate, limit)[:2], candidate.wires)
+        if key(trial) < key(best):
+            best = trial
     accept_trial(tape, best)
 
 
