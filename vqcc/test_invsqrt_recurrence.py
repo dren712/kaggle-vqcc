@@ -10,7 +10,9 @@ from vqcc.invsqrt_recurrence import (
     build_circuit,
     centered_root,
     first_division,
+    kickback,
     normalize,
+    phase_angles,
     reciprocal_coordinates,
 )
 
@@ -87,6 +89,34 @@ def check_inputs(xs, phase_seeds):
 
 
 class RecurrenceTest(unittest.TestCase):
+    def test_phase_route_all_slots_and_exponents(self):
+        exponents = np.repeat(np.arange(11), 26)
+        tokens = np.tile(np.arange(26), 11)
+        xs = (1 << tokens) | (exponents << 26)
+        wires = list(range(30))
+        tape = Tape(len(wires), 37)
+        base, wrap = phase_angles()
+        kickback(tape, wires[:26], wires[26:], (base, wrap))
+        circuit = tape.circuit()
+        sim = km.Simulator(batch_size=len(xs), seed=13)
+        bits = ((xs[None, :] >> np.arange(len(wires))[:, None]) & 1).astype(bool)
+        sim.write_across_shots(km.array([km.q(q) for q in wires]), bits)
+        sim.do(circuit)
+        np.testing.assert_array_equal(read(sim, wires), xs)
+        self.assertFalse(read(sim, list(range(len(wires), circuit.num_qubits))).any())
+        for shot, (token, exponent) in enumerate(zip(tokens, exponents)):
+            expected = 0
+            for bit in (int(token), 26):
+                slot = (bit + int(exponent)) % 27
+                expected += base[slot]
+                if bit + exponent >= 27:
+                    expected += wrap[slot]
+            self.assertEqual(
+                Fraction(sim.read_shot_phase(shot)) % 2,
+                Fraction(expected, 1 << 63) % 2,
+                f"token={token}, exponent={exponent}",
+            )
+
     def test_coordinates_and_inverse(self):
         rng = np.random.default_rng(1)
         xs = np.concatenate((
@@ -111,7 +141,7 @@ class RecurrenceTest(unittest.TestCase):
         ))
         circuit = build_circuit()
         self.assertLessEqual(circuit.num_qubits, 48)
-        self.assertLessEqual(circuit.operation_statistics().num_toffoli_like, 2518)
+        self.assertLessEqual(circuit.operation_statistics().num_toffoli_like, 2412)
         self.assertEqual(circuit.operation_statistics().num_z_pow(min_clifford_hierarchy_level=4), 33)
         x = list(range(22))
         inputs = km.array([km.q(q) for q in x])

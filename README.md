@@ -67,10 +67,10 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots**: score
-**132,105.12618133862**, **48 qubits**, **2,518 Toffolis**, and **33 rotations**.
-That is **2.197646×** the public target of 60,112.10585. Two independent
+**127,017.12618133862**, **48 qubits**, **2,412 Toffolis**, and **33 rotations**.
+That is **2.113004×** the public target of 60,112.10585. Two independent
 generations were byte-identical (SHA-256
-`406b40c2984b6fcdb3f2d6b12b5127a16266c273cd3b38067f5adfccc55f59fb`).
+`e3dbe651f5180619173f9dcca05dc5384e1dc73524d2eaf92e78c23d451c1892`).
 
 Toffoli counts include uncomputation; each peak counts live lanes in that
 stage, including values held from earlier stages.
@@ -78,17 +78,19 @@ stage, including values held from earlier stages.
 | Stage | Toffolis before → after | Peak live qubits before → after |
 |---|---:|---:|
 | Normalize, centered root, two corrective divisions | 738 → 738 | 40 → 40 |
-| Higher-order correction | 1,128 → 1,149 | 52 → 48 |
-| Final reciprocal division | 400 → 408 | 49 → 48 |
-| Phase route, kickback, and inverse route | 223 → 223 | 50 → 48 |
-| **Total / peak** | **2,489 → 2,518** | **52 → 48** |
+| Higher-order correction | 1,149 → 1,149 | 48 → 48 |
+| Final reciprocal division | 408 → 408 | 48 → 48 |
+| Phase route, kickback, and inverse route | 223 → 117 | 48 → 48 |
+| **Total / peak** | **2,518 → 2,412** | **48 → 48** |
 
 The final divider holds 41 live lanes at exit. It clears the sign from
 row 24 after its last use and rebuilds it from the next quotient sign and
-the two high divisor bits. The phase stage computes each wrap threshold
-in an existing control wire and reuses one lane for two disjoint products. It
-retains the four exponent-controlled cyclic rotations; it does not use
-the published seven-predicate inverse-shift network.
+the two high divisor bits. The phase stage adapts the five-reflection ring
+from the published family-C generator (ThemBones, building on Syed Asad Ali's
+Apache-2.0 ring design). It schedules the swaps around individual phase
+rotations and uses measurement to erase saved swap controls. This is not
+the published seven-predicate inverse shift: the circuit retains ten wrap
+corrections, three of them at fixed angles.
 
 ## Score
 

@@ -574,10 +574,35 @@ def toggle_main_digit(tape, root, next_sign, target):
     xor(tape, True, next_sign)
 
 
-def rotate(tape, word, distance, control):
-    order = [(j * distance) % len(word) for j in range(len(word))]
-    for j in order[1:]:
-        tape.gate("CSWAP", control, word[0], word[j])
+def phase_route(helpers):
+    """Schedule the five-reflection ring described by the public family-C generator."""
+    size = 27
+    centres = (2, 6, 2, 0, 26)
+    order = [x for i in range(size // 2) for x in (i, size - 1 - i)] + [size // 2]
+    slot = {x: (4 - x) % size for x in range(size)}
+    visit = {x: i for i, x in enumerate(order)}
+    windows = {}
+    for stage, centre in enumerate(centres):
+        for x in range(size):
+            y = (centre - x) % size
+            if x >= y:
+                continue
+            cone = {x, y}
+            for later in centres[stage + 1:]:
+                cone |= {(later - wire) % size for wire in cone}
+            times = [visit[wire] for wire in cone]
+            windows[stage, x, y] = min(times), max(times)
+    remaining = [
+        helpers - 1 - (2 if slot[x] in (0, 2, 4, 5, 6, 8) else int(slot[x] < 10))
+        for x in order
+    ]
+    held = set()
+    for key, (start, end) in sorted(windows.items(), key=lambda item: item[1][::-1]):
+        if min(remaining[start:end + 1]) > 0:
+            held.add(key)
+            for t in range(start, end + 1):
+                remaining[t] -= 1
+    return order, slot, windows, held
 
 
 def phase_angles():
@@ -601,60 +626,105 @@ def kickback(tape, word, flags, angles):
     top = tape.alloc()
     xor(tape, True, top)
     word = [*word, top]
-    route_start = len(tape.gates)
-    for i, control in enumerate(flags):
-        rotate(tape, word, 1 << i, control)
-    route = tape.gates[route_start:]
+    ring = [word[-i % len(word)] for i in range(len(word))]
+    order, slots, windows, held = phase_route(tape.budget - tape.wires + len(tape.available))
     base, wrap = angles
-    for wire, angle in zip(word, base):
-        if angle:
-            tape.gate("ZP", wire, angle)
-    wrap_phase(tape, word, flags, wrap)
-    tape.gates.extend(reversed(route))
+    a, b, c, d = flags
+    controls = ((c, d, True), (c, True), (b, d), (a, b), (a,))
+    p = tape.alloc()
+    product_into(tape, (b,), (c, d), p, "AND")
+    live = {}
+    for t, x in enumerate(order):
+        for key, (start, _) in windows.items():
+            if start == t:
+                live[key] = phase_swap(tape, ring, controls, key, tape.alloc() if key in held else None)
+        j = slots[x]
+        if base[j]:
+            tape.gate("ZP", ring[x], base[j])
+        if j < len(wrap):
+            wrap_phase(tape, ring[x], (a, b, c, d, p), j, wrap[j])
+        for key, (_, end) in reversed(windows.items()):
+            if end == t:
+                phase_swap(tape, ring, controls, key, live.pop(key), close=True)
+    product_into(tape, (b,), (c, d), p, "DROP")
+    tape.free(p)
     xor(tape, True, top)
     tape.free(top)
 
 
-def wrap_phase(tape, word, flags, angles):
-    # The exponent is in [0,10], so c*d and a*b*d both vanish.
-    a, b, c, d = flags
-    p, r, s, q, product = [tape.alloc() for _ in range(5)]
-    target = tape.alloc()
-    start = len(tape.gates)
-    for left, right, out in ((a, b, p), (b, c, r), (p, c, s), (a, c, q)):
-        tape.gate("AND", left, right, out)
-    products = tape.gates[start:]
-    predicates = (
-        (a, b, c, d, p, q, r, s, product), (b, c, d, r, product), (p, c, d, s),
-        (c, d), (d, q, r, s), (d, r), (d, s), (d,), (product,), (product,),
-    )
-    for i in (0, 8, 1, 9, 2, 3, 4, 5, 6, 7):
-        if i == 0:
-            xor(tape, b, a)
-            tape.gate("AND", a, d, product)
-            xor(tape, b, a)
-        elif i == 1:
-            tape.gate("AND", b, d, product)
-        control, *signals = predicates[i]
-        for signal in signals:
-            xor(tape, signal, control)
-        if angles[i] == 1 << 63:
-            tape.gate("CZ", control, word[i])
+def phase_swap(tape, ring, controls, key, helper, *, close=False):
+    stage, x, y = key
+    left, right = ring[x], ring[y]
+    flag, *parity = controls[stage]
+    for source in parity:
+        xor(tape, source, flag)
+    if helper is None:
+        tape.gate("CSWAP", flag, left, right)
+    else:
+        xor(tape, right, left)
+        if close:
+            xor(tape, helper, right)
+            tape.gate("DROP", flag, left, helper)
+            tape.free(helper)
         else:
-            tape.gate("AND", control, word[i], target)
-            tape.gate("ZP", target, angles[i])
-            tape.gate("DROP", control, word[i], target)
-        for signal in signals:
-            xor(tape, signal, control)
-        if i == 8:
-            xor(tape, b, a)
-            tape.gate("DROP", a, d, product)
-            xor(tape, b, a)
-        elif i == 9:
-            tape.gate("DROP", b, d, product)
-    tape.undo(products)
+            tape.gate("AND", flag, left, helper)
+            xor(tape, helper, right)
+        xor(tape, right, left)
+    for source in parity:
+        xor(tape, source, flag)
+    return helper
+
+
+def product_into(tape, left, right, target, op):
+    a, *ax = left
+    b, *bx = right
+    for q in ax:
+        xor(tape, q, a)
+    for q in bx:
+        xor(tape, q, b)
+    tape.gate(op, a, b, target)
+    for q in bx:
+        xor(tape, q, b)
+    for q in ax:
+        xor(tape, q, a)
+
+
+def wrap_phase(tape, wire, flags, slot, angle):
+    a, b, c, d, p = flags
+    terms = (
+        ((a,), (b, c, d, p), (a, b, c, d, p)),
+        ((), (), (b, c, d, p)),
+        ((a,), (b, p), (c, d)),
+        ((), (), (c, d)),
+        ((a, b), (c, p), (d, p)),
+        ((b,), (c,), (d,)),
+        ((a,), (p,), (d,)),
+        ((), (), (d,)),
+        ((a, b), (d,), ()),
+        ((b,), (c,), (p,)),
+    )
+    left, right, parity = terms[slot]
+    if slot == 9:
+        tape.gate("CCZ", b, d, wire)
+        return
+    if left:
+        control = tape.alloc()
+        product_into(tape, left, right, control, "AND")
+        signals = parity
+    else:
+        control, *signals = parity
+    for source in signals:
+        xor(tape, source, control)
+    target = tape.alloc()
+    tape.gate("AND", control, wire, target)
+    tape.gate("ZP", target, angle)
+    tape.gate("DROP", control, wire, target)
     tape.free(target)
-    tape.free(product)
+    for source in signals:
+        xor(tape, source, control)
+    if left:
+        product_into(tape, left, right, control, "DROP")
+        tape.free(control)
 
 
 def arithmetic():
