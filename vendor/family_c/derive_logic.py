@@ -5,23 +5,80 @@ from functools import cache
 from pathlib import Path
 
 
-def router(size=26, flags=4):
-    layers = []
-    centre = 1
-    for j in range(flags + 1):
-        mask = (1 << (j - 1) if j else 0) ^ (1 << j if j < flags else 0)
-        layers.append([(a, (centre - a) % size, mask) for a in range(size)
-                       if a < (centre - a) % size])
-        centre += 1 << j
-    order = [1]
-    while len(order) < size:
-        left = (1 - order[-1]) % size
-        if left not in order:
-            order.append(left)
-        right = (2 - order[-1]) % size
-        if right not in order:
-            order.append(right)
-    for exponent in range(1 << flags):
+def router():
+    from pysat.card import CardEnc, EncType
+    from pysat.formula import IDPool
+    from pysat.solvers import Solver
+
+    size, flags, max_shift = 26, 4, 10
+    half = size // 2
+    # Liston's six reflection centres constrain the candidate matchings, not their switches or controls.
+    centres = (10, 1, 5, 2, 3, 4)
+    penultimate, final = 2 * centres[-1], 2 * centres[-1] + 1
+    pool = IDPool()
+    clauses, enabled, controls, active = [], [], {}, {}
+    for step, centre in enumerate(centres):
+        for a in range(half):
+            b = (centre - a) % half
+            if a >= b:
+                continue
+            bits = controls[step, a, b] = [pool.id() for _ in range(flags)]
+            present = pool.id()
+            enabled.append(present)
+            clauses.append([-present, *bits])
+            clauses.extend([-bit, present] for bit in bits)
+            for shift in range(1, max_shift + 1):
+                on = active[step, a, shift] = pool.id()
+                support = [bit for j, bit in enumerate(bits) if shift >> j & 1]
+                for state in range(1 << len(support)):
+                    clause = [-bit if state >> j & 1 else bit for j, bit in enumerate(support)]
+                    clauses.append([*clause, on if state.bit_count() & 1 else -on])
+    clauses.extend(CardEnc.atmost(enabled, 23, vpool=pool, encoding=EncType.seqcounter).clauses)
+
+    for shift in range(1, max_shift + 1):
+        for start in range(half):
+            end = (2 * start + shift) % size
+            target = ((final - end) % size if shift & 1 else end) // 2
+            paths = [(start, ())]
+            for step, centre in enumerate(centres):
+                next_paths = []
+                for a, cond in paths:
+                    b = (centre - a) % half
+                    if a == b:
+                        next_paths.append((a, cond))
+                    else:
+                        on = active[step, min(a, b), shift]
+                        next_paths.extend(((a, (*cond, -on)), (b, (*cond, on))))
+                paths = next_paths
+            valid = [cond for end, cond in paths if end == target]
+            if len(valid) == 1:
+                clauses.extend([lit] for lit in valid[0])
+            else:
+                selectors = [pool.id() for _ in valid]
+                for select, cond in zip(selectors, valid):
+                    clauses.extend([-select, lit] for lit in cond)
+                clauses.append(selectors)
+
+    with Solver(name="cadical195", bootstrap_with=clauses) as solver:
+        solver.configure({"seed": 0})
+        solver.conf_budget(100_000)
+        if solver.solve_limited() is not True:
+            raise RuntimeError("no 23-pair coset router found within the solver budget")
+        model = {lit for lit in solver.get_model() if lit > 0}
+    layers = [[] for _ in centres]
+    for (step, a, b), bits in controls.items():
+        mask = sum(1 << j for j, bit in enumerate(bits) if bit in model)
+        if mask:
+            for offset in (0, half):
+                u, v = sorted(((2 * a + offset) % size, (2 * b + offset) % size))
+                layers[step].append((u, v, mask))
+    layers.append([(a, (final - a) % size, 1) for a in range(size) if a < (final - a) % size])
+    order = [penultimate // 2]
+    for i in range(size - 1):
+        centre = penultimate if i & 1 else final
+        order.append((centre - order[-1]) % size)
+    assert len(set(order)) == size
+    for exponent in range(max_shift + 1):
         positions = list(range(size))
         for layer in layers:
             for a, b, mask in layer:

@@ -25,8 +25,12 @@ from vqcc.invsqrt_recurrence import (
 class FamilyCDerivationTests(unittest.TestCase):
     def test_router_is_exact(self):
         net = family_c_router()
-        self.assertEqual(sum(map(len, net["layers"])), 61)
-        for shift in range(16):
+        self.assertEqual(sum(map(len, net["layers"])), 59)
+        self.assertEqual(sorted(net["order"]), list(range(26)))
+        for layer in net["layers"]:
+            endpoints = [slot for a, b, _ in layer for slot in (a, b)]
+            self.assertEqual(len(endpoints), len(set(endpoints)))
+        for shift in range(11):
             order = list(range(26))
             for layer in net["layers"]:
                 for a, b, mask in layer:

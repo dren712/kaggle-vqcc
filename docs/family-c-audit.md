@@ -161,7 +161,7 @@ table values, gate lists, fitted angles, or circuit bytes.
 | H1 Chi | Build 105 reachable control patterns from the forward and post-increment arithmetic and interpolate both functions. |
 | q18–q21 and w22 | Grouped Reed–Muller interpolation produces 38/15/6/1 and 31 ANDs respectively; all are replayed on the 3,133,452 modeled inputs. |
 | w23 and w24 | Fixed-seed CaDiCaL search for 5- and 3-AND witnesses, with bounded conflicts and full-domain replay. |
-| Router | Generate 61 conditional swaps from five reflections and check all 16 shifts. |
+| Router | On a 13-slot ring, enumerate the candidate pairs from Liston's six reflection centres. Fixed-seed CaDiCaL derives which pairs to include and their linear controls from the exact shift constraints, with at most 23 pairs. Lift to both parity classes and add the odd-shift reflection to obtain 59 pairs; generate the walk by alternating the last two reflection centres. No saved pair, control, or visit-order list is read. Replay all 11 reachable shifts (0 through 10; the normalizer shifts by two bits up to bit 20). |
 | M9 | Compare two source-emitted placeholders, extract 1,554 reached patterns, then solve and replay the residual quadratic phase repair. |
 | R32 | Run the upstream carry-pebbling solver on every clean build; no saved cache is shipped. |
 | Phase angles | Start from analytical dyadic angles, extract each rotation's truth column from the generated circuit, and refit with a single-threaded LP rounded to integer units. |
@@ -181,33 +181,34 @@ The counts below include each region's emitted forward and mirrored
 operations, with measurement-conditioned ANDs weighted at one half. They
 precede Liston's post-emission passes, which reduce the reference further.
 
-| Region | Liston source emit | Initial derived emit | Per-output factoring | Shared H1 |
-| --- | ---: | ---: | ---: | ---: |
-| NORM | 95.25 | 95.25 | 95.25 | 95.25 |
-| ROOT | 70 | 70 | 70 | 70 |
-| CENTRE | 18 | 18 | 18 | 18 |
-| DIV1 | 250 | 250 | 250 | 250 |
-| DIV2 | 246 | 246 | 246 | 246 |
-| H1 | 195 | 702 | 418 | 366 |
-| Final MAIN | 404.125 | 419.875 | 419.875 | 419.875 |
-| END (including router) | 123 | 194 | 194 | 194 |
-| Total | 1,401.375 | 1,995.125 | 1,711.125 | 1,659.125 |
+| Region | Liston source emit | Initial derived emit | Per-output factoring | Shared H1 | 59-pair router |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| NORM | 95.25 | 95.25 | 95.25 | 95.25 | 95.25 |
+| ROOT | 70 | 70 | 70 | 70 | 70 |
+| CENTRE | 18 | 18 | 18 | 18 | 18 |
+| DIV1 | 250 | 250 | 250 | 250 | 250 |
+| DIV2 | 246 | 246 | 246 | 246 | 246 |
+| H1 | 195 | 702 | 418 | 366 | 366 |
+| Final MAIN | 404.125 | 419.875 | 419.875 | 419.875 | 419.875 |
+| END (including router) | 123 | 194 | 194 | 194 | 170 |
+| Total | 1,401.375 | 1,995.125 | 1,711.125 | 1,659.125 | 1,635.125 |
 
 Per-output factoring saved 284 expected Toffolis. Joint synthesis and stage
 reordering save another 52 at unchanged width: the folded-word program
 costs 51 Toffolis instead of 77, both forward and in the rebuild. The
 joint stage for bits 2 and 4 costs 21 Toffolis, versus 25 if its same
-output cones are emitted independently. The derived router has 61 pairs
-at a modeled cost of 121, versus 59 pairs at cost 99 upstream. The derived
-q18 rebuild uses 38 ANDs, and w22 uses 31 rather than the upstream 6.
+output cones are emitted independently. The 59-pair router reduces the
+modeled router cost from 121 to 99 by holding 19 controls instead of one.
+The derived q18 rebuild uses 38 ANDs, and w22 uses 31 rather than the
+upstream 6.
 
 ### Official verification
 
 The vendored build in a fresh directory reproduced the verified circuit byte
-for byte (SHA-256 `43b7a83d6df9e932d579d33db119127e216a8aec5d5c40c39acd5ad969f57ea5`).
+for byte (SHA-256 `7fc7602787823e7e5e6867b6efee6f6b557913c63d755a36f6b97fea92724899`).
 The official verifier, with batch size 6132 and six workers, returned
-`PASS` on 200,540,928 shots: score `77949.92214426587`, 41 qubits,
-1,659.1250229230016 mean Toffolis, 1,901.2176132747775 Toffoli-equivalent,
+`PASS` on 200,540,928 shots: score `76965.94787004191`, 41 qubits,
+1,635.1256503809536 mean Toffolis, 1,877.2182407327296 Toffoli-equivalent,
 33 rotations, and worst error/tolerance `0.9997111884482361`.
 The new bytes differ from the upstream 39-qubit reference because the
 build uses new programs, routing, and angles and skips the R91 rewrite.

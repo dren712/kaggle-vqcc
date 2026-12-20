@@ -177,8 +177,8 @@ bash scripts/verify_invsqrt.sh public/family-c/invsqrt.kmb --batch-size 6132 --m
 ```
 
 The build directories must not already exist. The official verifier passed on
-all **200,540,928 shots** at **77,949.92214426587**, with **41 qubits**,
-**1,659.13 mean Toffolis**, and **33 rotations**. The rebuilt KMB matches
+all **200,540,928 shots** at **76,965.94787004191**, with **41 qubits**,
+**1,635.13 mean Toffolis**, and **33 rotations**. The rebuilt KMB matches
 the verified artifact byte for byte. This improves on the 50-qubit generator
 above but does not beat the public apex.
 
