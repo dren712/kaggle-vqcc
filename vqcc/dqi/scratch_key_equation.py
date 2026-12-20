@@ -158,14 +158,48 @@ def emit_product_accumulate(stream, lhs, rhs, target):
         product_term(stream, support(a, lhs), support(b, rhs), support(out, target))
 
 
-def emit_coefficient_update(stream, coefficient, previous, pivot, inverse, discrepancy, scratch):
+def emit_erase_products(stream, operands, target, outcomes):
+    """Erase target=sum(lhs*rhs) with HMR and classically controlled CZs."""
+    operands = tuple(operands)
+    reserved = set(target)
+    if (len(target) != WIDTH or len(reserved) != WIDTH
+            or len(outcomes) != WIDTH or len(set(outcomes)) != WIDTH):
+        raise ValueError("Erase needs a field word and distinct outcome bits")
+    for lhs, rhs in operands:
+        wires = [*lhs, *rhs, *target]
+        if len(lhs) != WIDTH or len(rhs) != WIDTH or len(set(wires)) != len(wires):
+            raise ValueError("Each erase term needs disjoint words")
+
+    def emit(line):
+        stream.write((line + "\n").encode("ascii"))
+
+    for q, b in zip(target, outcomes, strict=True):
+        emit(f"HMR q{q} b{b}")
+    for lhs, rhs in operands:
+        for a, b, mask in multiplication_terms():
+            left, *left_rest = sorted(support(a, lhs))
+            right, *right_rest = sorted(support(b, rhs))
+            basis = [(q, left) for q in left_rest] + [(q, right) for q in right_rest]
+            for src, dst in basis:
+                emit(f"CX q{src} q{dst}")
+            for outcome in sorted(support(mask, outcomes)):
+                emit(f"CZ q{left} q{right} if b{outcome}")
+            for src, dst in reversed(basis):
+                emit(f"CX q{src} q{dst}")
+    for b in outcomes:
+        emit(f"BIT_STORE0 b{b}")
+
+
+def emit_coefficient_update(stream, coefficient, previous, pivot, inverse, discrepancy, scratch,
+                            outcomes):
     """Overwrite C with b*C + d*B; b*b_inverse == 1, scratch enters and leaves zero."""
     words = coefficient, previous, pivot, inverse, discrepancy, scratch
     wires = [q for word in words for q in word]
-    if any(len(word) != WIDTH for word in words) or len(set(wires)) != len(wires):
+    if (any(len(word) != WIDTH for word in words) or len(set(wires)) != len(wires)
+            or len(outcomes) != WIDTH or len(set(outcomes)) != WIDTH):
         raise ValueError("Coefficient update needs six disjoint field words")
     emit_product_accumulate(stream, pivot, coefficient, scratch)
-    emit_product_accumulate(stream, inverse, scratch, coefficient)
+    emit_erase_products(stream, ((inverse, scratch),), coefficient, outcomes)
     for a, b in zip(coefficient, scratch, strict=True):
         stream.write(f"SWAP q{a} q{b}\n".encode("ascii"))
     emit_product_accumulate(stream, discrepancy, previous, coefficient)

@@ -5,7 +5,8 @@ import kickmix as km
 import numpy as np
 
 from scratch_key_equation import (
-    derivative, emit_coefficient_update, evaluate, key_equation, multiplication_terms,
+    derivative, emit_coefficient_update, emit_erase_products, emit_product_accumulate,
+    evaluate, key_equation, multiplication_terms,
 )
 from test_scratch_chien import BATCH, FIELD, bits
 
@@ -56,7 +57,8 @@ class KeyEquationTests(unittest.TestCase):
         words[3] = [FIELD.pow(int(v), 4094) for v in words[2]]
         words[4, :2] = (0, 1)
         out = BytesIO()
-        emit_coefficient_update(out, *(range(i * 12, (i + 1) * 12) for i in range(6)))
+        outcomes = range(12)
+        emit_coefficient_update(out, *(range(i * 12, (i + 1) * 12) for i in range(6)), outcomes)
         circuit = km.Circuit(out.getvalue().decode("ascii"))
         regs = km.array([km.q(i) for i in range(60)])
         scratch = km.array([km.q(i) for i in range(60, 72)])
@@ -71,5 +73,35 @@ class KeyEquationTests(unittest.TestCase):
         self.assertFalse(sim.read_across_shots(scratch).any())
         self.assertFalse(sim.read_phase_flipped_across_shots().any())
         self.assertEqual(circuit.num_qubits, 72)
-        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 126)
-        self.assertEqual(sim.operation_statistics().num_toffoli_like, 126 * BATCH)
+        self.assertFalse(sim.read_across_shots(km.array([km.b(i) for i in outcomes])).any())
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 84)
+        self.assertEqual(sim.operation_statistics().num_toffoli_like, 84 * BATCH)
+
+    def test_measurement_erases_bilinear_discrepancy(self):
+        rng = np.random.default_rng(2650)
+        words = rng.integers(0, 4096, (3, BATCH))
+        a, b, c, work, output = [range(i * 12, (i + 1) * 12) for i in range(5)]
+        outcomes = range(12)
+        out = BytesIO()
+        for lhs, rhs in ((a, b), (b, c)):
+            emit_product_accumulate(out, lhs, rhs, work)
+        for q, dest in zip(work, output, strict=True):
+            out.write(f"CX q{q} q{dest}\n".encode())
+        emit_erase_products(out, ((a, b), (b, c)), work, outcomes)
+        circuit = km.Circuit(out.getvalue().decode("ascii"))
+        inputs = km.array([km.q(i) for i in range(36)])
+        scratch = km.array([km.q(i) for i in work])
+        result = km.array([km.q(i) for i in output])
+        sim = km.Simulator(batch_size=BATCH, seed=3228, counting_operations=True)
+        sim.use_same_registers_as(circuit)
+        sim.write_across_shots(inputs, bits(words))
+        sim.do(circuit)
+        expected = [FIELD.mul(int(x), int(y)) ^ FIELD.mul(int(y), int(z)) for x, y, z in words.T]
+        np.testing.assert_array_equal(sim.read_across_shots(result), bits([expected]))
+        np.testing.assert_array_equal(sim.read_across_shots(inputs), bits(words))
+        self.assertFalse(sim.read_across_shots(scratch).any())
+        self.assertFalse(sim.read_phase_flipped_across_shots().any())
+        self.assertFalse(sim.read_across_shots(km.array([km.b(i) for i in outcomes])).any())
+        self.assertEqual(circuit.num_qubits, 60)
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 84)
+        self.assertEqual(sim.operation_statistics().num_toffoli_like, 84 * BATCH)

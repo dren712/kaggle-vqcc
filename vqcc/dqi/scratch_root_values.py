@@ -1,6 +1,6 @@
 """Root-value interpolation reference and reversible polynomial division."""
 from scratch_chien import WIDTH, multiply
-from scratch_key_equation import derivative, emit_product_accumulate
+from scratch_key_equation import emit_product_accumulate
 
 
 def _trim(poly):
@@ -39,20 +39,38 @@ def _add_product(acc, first, second):
     return _trim(out)
 
 
-def value_polynomial(locator, evaluator):
-    """Return V = evaluator / locator' mod locator, in ascending degree order."""
-    if len(locator) == 1:
-        return ()
-    a, b = list(locator), _trim(list(derivative(locator)))
-    u, v = [], [1]
+def _sqrt(value):
+    for _ in range(WIDTH - 1):
+        value = multiply(value, value)
+    return value
+
+
+def _bezout(a, b):
+    u, v = [1], []
+    w, x = [], [1]
     while b:
         q, r = _divide(a, b)
         a, b = b, r
         u, v = v, _add_product(u, q, v)
-    if len(a) != 1:
+        w, x = x, _add_product(w, q, x)
+    return a, u, w
+
+
+def value_polynomial(locator, evaluator):
+    """Return V = evaluator / locator' mod locator, in ascending degree order."""
+    if len(locator) == 1 or not evaluator:
+        return ()
+    a, b = (_trim([_sqrt(c) for c in locator[parity::2]]) for parity in (0, 1))
+    g, u, v = _bezout(a, b)
+    if len(g) != 1:
         raise ValueError("Locator is not square-free")
-    scale = _inverse(a[0])
-    _, values = _divide(_add_product([], u, evaluator), locator)
+    inverse_derivative = [0] * max(2 * len(v) - 1, 2 * len(u))
+    for i, c in enumerate(v):
+        inverse_derivative[2 * i] = multiply(c, c)
+    for i, c in enumerate(u):
+        inverse_derivative[2 * i + 1] = multiply(c, c)
+    scale = _inverse(multiply(g[0], g[0]))
+    _, values = _divide(_add_product([], _trim(inverse_derivative), evaluator), locator)
     return tuple(multiply(x, scale) for x in values)
 
 

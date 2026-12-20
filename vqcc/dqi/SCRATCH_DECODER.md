@@ -156,3 +156,62 @@ A half-degree Bezout relation `u A+v B=1` gives
 Euclidean solve; bulk products can also use field evaluation and
 interpolation instead of coefficient-pair multiplication. Both
 changes still need a reversible storage and cleanup schedule.
+
+## Forney sweep pricing and measurement cleanup
+
+The Forney sweep can evaluate `Lambda`, `Omega` and `x Lambda'`
+using only CNOTs and fixed field scales. In the rotated locator the
+odd coefficients XOR to `x Lambda'(x)`; multiplying by the known
+`x^-1` yields the derivative. The bottleneck is the reciprocal, not
+evaluation. A root flag is quantum; using it as a control does not
+turn the gates into classically skipped instructions. Reading the flag
+in the computational basis would distinguish syndrome branches.
+
+The following prices use the existing 42-CCX multiplier and count
+all 4,095 sites. They are specific constructions, not lower bounds.
+The five-product zero-safe field inverse uses a Frobenius addition
+chain for exponent 4094; linear maps and scratch are not priced here.
+
+| Forney construction | Toffolis per site | Full sweep |
+| --- | ---: | ---: |
+| Explicit value, mirrored inversion and value cleanup | 515 | 2,108,925 |
+| Explicit value, measurement-based value cleanup and mirrored inversion | 473 | 1,936,935 |
+| Fused mask product, mirrored inversion | 443 | 1,814,085 |
+| Fused mask product, ignoring inversion cleanup | 233 | 954,135 |
+
+For the fused product, the classical mask induces the bilinear form
+`(a,b) -> mask · (a*b)`, where `a=Omega(x)` and
+`b=Lambda'(x)^-1`. A mask-dependent linear basis change implements
+it with at most twelve CZs, or twelve CCZs controlled by the root
+flag. This avoids the quotient word but not the inverse. A full
+12-bit inverse lookup using a unary traversal of the binary address
+tree would also cost 4,094 prefix ANDs per site before phase or
+cleanup. Dividing only at the at most 35 roots would require a
+separate coherent support-extraction and mask-lookup schedule; this
+table does not price that architecture.
+
+Instead, the scalar interpolation reference now solves the
+half-degree Bezout relation described above. On the same 256-sample
+draw it schedules 2,650.94 field products (down from 3,372.01) and
+17.79 field inverses on average. The multiply-accumulate emitter
+also has measurement-based cleanup: for a live word
+`t=sum_i a_i*b_i`, HMR leaves a phase that is bilinear in its
+still-live operands and removable with outcome-conditioned CZs.
+The coefficient-update emitter uses this to clear old `C` as
+`b^-1 * (b*C)`, dropping the earlier measured 126 CCX to **84**
+at the same 72 quantum wires. The pivot inverse must already be live.
+This cleanup is not valid after overwriting the operands unless the
+erased value has another known bilinear representation.
+
+| Updated partial schedule at 863 qubits | Projected mean Toffolis | Projected cost / apex |
+| --- | ---: | ---: |
+| New coefficient-update pricing, key equation and root phase | 203,710 | 0.59262× |
+| Above plus half-degree value interpolation | 315,049 | 0.91653× |
+
+The projected headroom is about 28,700 mean Toffolis at 863 qubits
+before reaching the apex. This excludes reversibly generating
+reciprocals, recovering the syndrome and managing coherent
+degree/branch history. Neither the full width nor restoration cost
+is measured. Landing below the apex still needs full key-equation
+and value-conversion emitters with an in-place storage schedule and
+a valid global phase correction.
