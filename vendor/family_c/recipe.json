@@ -1,0 +1,193 @@
+{
+  "bt": 6,
+  "ep": "f1",
+  "ep_cap": 3,
+  "ep_profile": "clifford",
+  "ep_const": 26,
+  "rowopt": 0,
+  "rowopt_comp": 4,
+  "rowopt_pw": 9,
+  "rowopt_desc": 0,
+  "rowopt_tail": 1,
+  "narrow": 1,
+  "cap": 39,
+  "fc2": [
+    "norm",
+    "w26",
+    "h1c"
+  ],
+  "restclr": 1,
+  "ep_auto": 1,
+  "br": 7,
+  "top0": 1,
+  "ep_retire": [
+    "q18",
+    "q19",
+    "q20",
+    "q21"
+  ],
+  "fc2_u8": 0,
+  "u8late": 0,
+  "w25ret": 1,
+  "nocorr": 1,
+  "hx": 0,
+  "fe": 0,
+  "h1b": null,
+  "cuccaro_fwd": 1,
+  "norm_cu": 1,
+  "_w24ret": 0,
+  "norm_debt": 1,
+  "_w23ret": 0,
+  "w26late": 1,
+  "ep_lend": 1,
+  "ep_const_lane": 1,
+  "_wprog": null,
+  "norm_code8": 1,
+  "m": 7,
+  "sched2": [
+    0,
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    6
+  ],
+  "hold_stub": 0,
+  "h1c": {
+    "nb": 10,
+    "cub": [],
+    "K2": 0,
+    "off": 0,
+    "drop8": [],
+    "nc": 1,
+    "merge": [
+      5,
+      6
+    ],
+    "cubfold": 1,
+    "mux": 1,
+    "cin_pairs": [
+      [
+        0,
+        7
+      ],
+      [
+        4,
+        5
+      ],
+      [
+        2,
+        5
+      ]
+    ],
+    "cin_bits": [
+      9,
+      8,
+      7
+    ],
+    "chi": "f3k5",
+    "cubdebt": 1,
+    "s1": 1,
+    "chiphase": 1,
+    "gdearly": 1,
+    "gdlate": 1,
+    "sw": {
+      "first": 1,
+      "row7": 1,
+      "sconj": 1,
+      "lo": 1,
+      "nin": 7,
+      "fold": [
+        [
+          7
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          2,
+          5
+        ]
+      ],
+      "lend": 1,
+      "mixed": 1,
+      "clrfree": 1,
+      "cinsb": 0,
+      "cubfirst": 1,
+      "hold": 1,
+      "span": 0,
+      "cinp": [
+        3,
+        4,
+        6,
+        7
+      ]
+    },
+    "tc10": 1,
+    "gvirt": 1,
+    "chiclr": 1,
+    "m3": 1,
+    "m3rev": 1,
+    "c0m": 1,
+    "x0": 1,
+    "x0g": 1,
+    "cubcin": [
+      2,
+      4
+    ],
+    "muxopt": {
+      "rot": [
+        3,
+        4,
+        5,
+        6
+      ],
+      "perm": [
+        2,
+        7,
+        8
+      ],
+      "trans": [
+        9,
+        10
+      ],
+      "C": 4,
+      "knowntop": "c0m",
+      "lo2": 1
+    },
+    "r64": {
+      "phfix": 1,
+      "wfirst": 1,
+      "wstream": 1,
+      "wfirst_hold": 1,
+      "rowsfirst": 1
+    },
+    "r62": {
+      "cubstream": 1
+    },
+    "cubphase": "staged"
+  },
+  "w25ret_m7": 1,
+  "_w24ret_m7": 1,
+  "_w23ret_m7": 1,
+  "_fc2_blast": 1,
+  "_uret": 1,
+  "norm_odd10": 1,
+  "_r24lazy": 1,
+  "_k4fuse": 2,
+  "_k4r24u": 1,
+  "ep_const_early": 1,
+  "_r63chain": 1,
+  "_r64_fwd": [
+    23
+  ],
+  "_ch1r24": 1,
+  "_ch1r23": 0,
+  "_fc16r23n": 39,
+  "_fc17skipe": 1,
+  "_i39n25": 1,
+  "_fc18r25c": 1
+}
