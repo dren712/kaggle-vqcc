@@ -1,0 +1,123 @@
+"""Emit the inverse-square-root phase circuit with a 14-digit centered root."""
+
+import argparse
+from pathlib import Path
+
+from vqcc.invsqrt_recurrence import (
+    INVERSE,
+    Tape,
+    add_under_budget,
+    centered_root,
+    corrective_division,
+    frame,
+    kickback,
+    normalize,
+    xor,
+)
+
+
+def allocate(tape, count, initial=False):
+    wires = [tape.alloc() for _ in range(count)]
+    for wire in wires:
+        xor(tape, initial, wire)
+    return wires
+
+
+def add_signed(tape, sign, source, target, carry=False):
+    frame(tape, sign, target)
+    add_under_budget(tape, source, target, carry)
+    frame(tape, sign, target)
+
+
+def reciprocal_word(tape, root, numerator):
+    shift, taper, drop = 13, 10, 2
+    bottom = taper + 2
+    high = [*root, True]
+    divisor = [True, *high]
+    width = len(divisor) + 1
+
+    # (2**40 + (numerator << shift)) / d, with two implicit leading signs.
+    register = allocate(tape, shift - bottom) + numerator
+    register += allocate(tape, 25 + width - bottom + 1 - len(register), numerator[-1])
+    xor(tape, True, register[-1])
+    add_signed(tape, False, divisor, register[26 - bottom:])
+    digits = {}
+    for bit in range(25, bottom - 1, -1):
+        offset = bit - bottom
+        sign = False if bit == 25 else register[offset + width]
+        add_signed(tape, sign, divisor, register[offset:offset + width])
+        digits[bit] = sign
+
+    window = register[:width - 1]
+    sign = register[width - 1]
+    frame(tape, sign, window)
+    xor(tape, True, sign)
+    add_under_budget(tape, high, window, sign)
+    xor(tape, True, sign)
+    frame(tape, sign, window)
+    digits[bottom - 1] = sign
+    for bit in range(bottom - 2, drop - 1, -1):
+        cut = max(0, taper - bit)
+        window = window[-1:] + window[:-1]
+        sign = window[0]
+        add_signed(tape, sign, high[cut + 1:], window[cut + 1:], high[cut])
+        digits[bit] = sign
+
+    word = [window[-1], *(digits[bit] for bit in range(drop, 25))]
+    for wire in word:
+        xor(tape, True, wire)
+    return allocate(tape, drop - 1) + allocate(tape, 1, True) + word
+
+
+def arithmetic():
+    tape = Tape(22, 62)
+    x = list(range(22))
+    flags = normalize(tape, x)
+    delta, root = centered_root(tape, allocate(tape, 6) + x, digits=14)
+    first, _, _ = corrective_division(
+        tape, allocate(tape, 1) + delta + allocate(tape, 1, delta[-1]),
+        root, (0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    )
+    # Negate the signed-digit word while converting it to two's complement.
+    xor(tape, True, first[0])
+    second, _, _ = corrective_division(
+        tape, allocate(tape, 1, True) + first[::-1] + allocate(tape, 1, first[0]),
+        root, (0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
+    )
+    for wire in second[1:]:
+        xor(tape, True, wire)
+    word = reciprocal_word(tape, root, second[::-1])
+    return tape, word, flags
+
+
+def phase_angles():
+    base = [0, *(1 << (27 + i) for i in range(1, 27))]
+    wrap = [(1 << (54 + i)) - (base[i] if i < 7 else 0) for i in range(10)]
+    offsets = (
+        0, -5781745, -13202935, -10997933, -36762496, 13172899,
+        17077284, -5986004, 9913113, 7520275, 2971147, -8651759,
+        -28034240, -23090076, 896743, -4931655, -4843755, 16921636,
+        450199, -40772591, -26112180, -22782921, -22565799, 13030811,
+        3164367, 77158035, 176197263, 254968983, 271110372, 1015964130,
+        1879289899, 4733554362, -2225139642, 31479211157, 0, 0, 0,
+    )
+    return [a + b for a, b in zip(base, offsets)], [a + b for a, b in zip(wrap, offsets[27:])]
+
+
+def build_circuit():
+    tape, word, flags = arithmetic()
+    forward = tape.gates[:]
+    kickback(tape, word, flags, phase_angles())
+    tape.gates.extend((INVERSE.get(op, op), wires) for op, wires in reversed(forward))
+    return tape.circuit()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    build_circuit().to_file(args.output, format="kmb")
+
+
+if __name__ == "__main__":
+    main()

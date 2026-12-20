@@ -5,6 +5,7 @@ from math import isqrt
 import kickmix as km
 import numpy as np
 
+from vqcc.invsqrt_linear import build_circuit as build_linear_circuit
 from vqcc.invsqrt_recurrence import (
     Tape,
     build_circuit,
@@ -151,6 +152,29 @@ class RecurrenceTest(unittest.TestCase):
             sim.write_across_shots(inputs, bits)
             sim.do(circuit)
             np.testing.assert_array_equal(read(sim, x), xs)
+            self.assertFalse(read(sim, list(range(22, circuit.num_qubits))).any())
+            for i, value in enumerate(xs):
+                r = isqrt((1 << 130) // int(value))
+                measured = Fraction(sim.read_shot_phase(i)) * (1 << 63)
+                error = (measured - ((r + 1) >> 1) + (1 << 63)) % (1 << 64) - (1 << 63)
+                self.assertLessEqual(abs(error), r >> 25, f"x={value}, seed={seed}")
+
+    def test_linear_phase_and_cleanup(self):
+        circuit = build_linear_circuit()
+        self.assertLessEqual(circuit.num_qubits, 62)
+        stats = circuit.operation_statistics()
+        self.assertLessEqual(stats.num_toffoli_like, 1466)
+        self.assertEqual(stats.num_z_pow(min_clifford_hierarchy_level=4), 33)
+        edges = 4 ** np.arange(1, 11)
+        xs = np.r_[np.arange(1, 256), edges - 1, edges, edges + 1, 3133452,
+                   np.random.default_rng(14).integers(1, 3133453, 512)]
+        inputs = list(range(22))
+        bits = ((xs[None, :] >> np.arange(22)[:, None]) & 1).astype(bool)
+        for seed in (3, 31):
+            sim = km.Simulator(batch_size=len(xs), seed=seed)
+            sim.write_across_shots(km.array([km.q(q) for q in inputs]), bits)
+            sim.do(circuit)
+            np.testing.assert_array_equal(read(sim, inputs), xs)
             self.assertFalse(read(sim, list(range(22, circuit.num_qubits))).any())
             for i, value in enumerate(xs):
                 r = isqrt((1 << 130) // int(value))

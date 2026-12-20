@@ -94,6 +94,37 @@ rotations and uses measurement to erase saved swap controls. This is not
 the published seven-predicate inverse shift: the circuit retains ten wrap
 corrections, three of them at fixed angles.
 
+### Correction-free 14-digit inverse-square-root generator
+
+`vqcc/invsqrt_linear.py` extends the centered root to 14 digits and omits the
+higher-order correction. It uses two tapered corrective divisions, then
+drops two low quotient bits from the final divider and fills them with their
+midpoint. The generator uses 33 phase angles refitted over the full input
+domain and emits the circuit entirely from source.
+
+```bash
+python -m vqcc.invsqrt_linear invsqrt.kmb
+python -m vqcc.invsqrt_linear invsqrt-repeat.kmb
+diff -s invsqrt.kmb invsqrt-repeat.kmb
+bash scripts/verify_invsqrt.sh invsqrt.kmb --batch-size 6132
+python -m unittest vqcc.test_invsqrt_recurrence -v
+```
+
+The official verifier returned **PASS** on **200,540,928 shots** at
+**105,447.94205978488**:
+**62 qubits**, **1,466 Toffolis**, and **33 rotations**. The worst phase error
+was **0.884671×** tolerance (rounded up). The score is **1.754188×** the public
+target and **14.99% lower** than the nine-digit generator above. Two
+independent generations were byte-identical (SHA-256
+`49d14b324bc6f963fa8cc659ff8a7bf17f58f0537c1ca737dd371725c546118a`).
+
+The stage Toffoli counts, including uncomputation, are 104 for normalization,
+208 for the root, 254 and 234 for the corrective divisions, 560 for the final
+divider, and 106 for phase routing. The current layout retains 51 lanes at
+the arithmetic output to recover the input. This schedule cannot fit 48
+qubits just by changing the carry budget; it would need to uncompute or
+reuse arithmetic lanes.
+
 ## Score
 
 Score = geometric mean over tasks of `reference_cost / cost`.
