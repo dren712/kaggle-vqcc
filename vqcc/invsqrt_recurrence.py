@@ -121,6 +121,78 @@ def frame(tape, sign, dst):
         xor(tape, True, q)
 
 
+def forward_carries(tape, src, dst, carry):
+    steps = []
+    for a, b in zip(src, dst):
+        mark = len(tape.gates)
+        next_carry = majority(tape, a, b, carry)
+        steps.append((a, b, carry, tape.gates[mark:]))
+        carry = next_carry
+    return steps, carry
+
+
+def add_segmented(tape, src, dst, carry, size):
+    boundaries = []
+    for start in range(0, len(dst), size):
+        end = min(start + size, len(dst))
+        x, y = src[start:end], dst[start:end]
+        if end == len(dst):
+            add(tape, x, y, carry)
+            break
+        steps, out = forward_carries(tape, x, y, carry)
+        if not steps[-1][-1]:
+            alias = out
+            out = tape.alloc()
+            xor(tape, alias, out)
+        for i, (a, b, c, prep) in enumerate(reversed(steps)):
+            if i:
+                tape.undo(prep)
+            xor(tape, a, b)
+            xor(tape, c, b)
+        boundaries.append((x, y, carry, out))
+        carry = out
+
+    for x, y, carry, out in reversed(boundaries):
+        # The carry-out of x + NOT(sum) + carry-in equals the saved carry-out.
+        frame(tape, False, y)
+        steps, recomputed = forward_carries(tape, x, y, carry)
+        xor(tape, recomputed, out)
+        for _, _, _, prep in reversed(steps):
+            tape.undo(prep)
+        frame(tape, False, y)
+        tape.free(out)
+
+
+def arithmetic_cost(tape, limit):
+    cost = sum(2 if op == "CCX" else int(op in ("AND", "DROP")) for op, _ in tape.gates)
+    return max(0, tape.wires - limit), cost, len(tape.gates)
+
+
+def trial_tape(tape):
+    trial = Tape(tape.wires, tape.budget)
+    trial.available = tape.available.copy()
+    return trial
+
+
+def accept_trial(tape, trial):
+    tape.wires, tape.available = trial.wires, trial.available
+    tape.gates.extend(trial.gates)
+
+
+def add_under_budget(tape, src, dst, carry=False):
+    limit = max(tape.wires, tape.budget)
+    best = trial_tape(tape)
+    add(best, src, dst, carry)
+    if best.wires > limit:
+        src = [*src, *([False] * max(0, len(dst) - len(src)))]
+        for size in range(2, len(dst)):
+            trial = trial_tape(tape)
+            add_segmented(trial, src, dst, carry, size)
+            if arithmetic_cost(trial, limit) < arithmetic_cost(best, limit):
+                best = trial
+    accept_trial(tape, best)
+
+
 def and_tree(tape, controls, flag):
     mark = len(tape.gates)
     while len(controls) > 2:
@@ -379,7 +451,7 @@ def emit_parity_rows(tape, dst, wires, rows):
         word = [to_wire.get(row[i][0], True) if i in row else False for i in range(low, len(dst))]
         if subtract:
             frame(tape, False, dst[low:])
-        add(tape, word, dst[low:])
+        add_under_budget(tape, word, dst[low:])
         if subtract:
             frame(tape, False, dst[low:])
         tape.gates.extend(reversed(basis_change))
@@ -401,16 +473,12 @@ def add_parity_terms(tape, dst, sources, terms):
     candidates = []
     for mode in ("add", "subtract", "split"):
         for order in orders:
-            trial = Tape(tape.wires, tape.budget)
-            trial.available = tape.available.copy()
+            trial = trial_tape(tape)
             rows = pack_parity_terms(terms, indices, len(dst), mode, order)
             emit_parity_rows(trial, dst, wires, rows)
-            cost = sum(2 if op == "CCX" else int(op in ("AND", "DROP")) for op, _ in trial.gates)
-            overflow = max(0, trial.wires - max(tape.wires, tape.budget))
-            candidates.append(((overflow, cost, len(trial.gates)), trial))
+            candidates.append((arithmetic_cost(trial, max(tape.wires, tape.budget)), trial))
     _, best = min(candidates, key=lambda candidate: candidate[0])
-    tape.wires, tape.available = best.wires, best.available
-    tape.gates.extend(best.gates)
+    accept_trial(tape, best)
 
 
 def higher_order(tape, digits, fraction_bits=2):
@@ -440,7 +508,7 @@ def higher_order(tape, digits, fraction_bits=2):
     for bit in top:
         xor(tape, True, bit)
     xor(tape, True, sign)
-    add(tape, [], top, sign)
+    add_under_budget(tape, [], top, sign)
     xor(tape, True, sign)
     xor(tape, True, top[-1])
     return [*frac, low, *top]
@@ -567,7 +635,7 @@ def wrap_phase(tape, word, flags, angles):
 def arithmetic():
     tape = Tape(22, 40)
     flags, root, digits = reciprocal_coordinates(tape, list(range(tape.width)), clear_remainder=True)
-    tape.budget = 52
+    tape.budget = 51
     numerator = higher_order(tape, digits)
     word = main_division(tape, numerator, root)
     return tape, word, flags

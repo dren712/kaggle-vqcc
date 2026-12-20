@@ -52,7 +52,9 @@ circuit file. It uses radix-4 normalization and the
 followed by two corrective divisions, a higher-order correction on the signed
 digits, and the final reciprocal division. The correction packs signed parity
 terms into shared addends and reuses temporary-AND carries through
-measurement-based cleanup. The circuit applies 33 rotations with fitted phase
+measurement-based cleanup. When a correction add would exceed the lane
+budget, the generator splits the carry chain and recomputes the segment
+boundaries from the sums to clear them. The circuit applies 33 rotations with fitted phase
 angles, then reverses the route and arithmetic to restore the input and clear
 scratch.
 
@@ -65,10 +67,10 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots**: score
-**137,757.88669645018**, **52 qubits**, **2,415 Toffolis**, and **33 rotations**.
-That is **2.291683×** the public target of 60,112.10585. Two independent
+**136,587.69656767228**, **51 qubits**, **2,444 Toffolis**, and **33 rotations**.
+That is **2.272216×** the public target of 60,112.10585. Two independent
 generations were byte-identical (SHA-256
-`092d766b881e1add00d0f3874911958a1d84ff23bf4e4aefc6e38946ed5b0e23`).
+`ce233345a1bc744b4661e716602c8708b761aed927be979dada2c0ffebe6a64a`).
 
 Toffoli counts include uncomputation; each peak counts live lanes in that
 stage, including values held from earlier stages.
@@ -76,10 +78,10 @@ stage, including values held from earlier stages.
 | Stage | Toffolis before → after | Peak live qubits before → after |
 |---|---:|---:|
 | Normalize, centered root, two corrective divisions | 738 → 738 | 40 → 40 |
-| Higher-order correction | 1,128 → 1,054 | 52 → 52 |
+| Higher-order correction | 1,128 → 1,083 | 52 → 51 |
 | Final reciprocal division | 400 → 400 | 49 → 49 |
 | Phase route, kickback, and inverse route | 223 → 223 | 50 → 50 |
-| **Total / peak** | **2,489 → 2,415** | **52 → 52** |
+| **Total / peak** | **2,489 → 2,444** | **52 → 51** |
 
 The final divider no longer stores the known-zero first remainder sign and
 holds 41 live lanes at exit, down from 42. The correction's carries still

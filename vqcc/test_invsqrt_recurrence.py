@@ -110,8 +110,8 @@ class RecurrenceTest(unittest.TestCase):
             rng.integers(1, 3133453, size=512),
         ))
         circuit = build_circuit()
-        self.assertLessEqual(circuit.num_qubits, 52)
-        self.assertLessEqual(circuit.operation_statistics().num_toffoli_like, 2415)
+        self.assertLessEqual(circuit.num_qubits, 51)
+        self.assertLessEqual(circuit.operation_statistics().num_toffoli_like, 2444)
         self.assertEqual(circuit.operation_statistics().num_z_pow(min_clifford_hierarchy_level=4), 33)
         x = list(range(22))
         inputs = km.array([km.q(q) for q in x])
