@@ -7,6 +7,7 @@ from vqcc.dfthcsos_factorize import (
     GramFit,
     _StageOneFit,
     _lbfgs_float32,
+    angle_archive,
     balanced_tree,
     cluster_modes,
     dictionary,
@@ -188,6 +189,21 @@ class FactorizationTests(unittest.TestCase):
             encode_vectors(vectors, balanced_tree(2), 7), [[112], [32], [64]]
         )
         self.assertEqual(encode_vectors(vectors[:, :1], balanced_tree(1), 7).shape, (3, 0))
+
+    def test_angle_archive_flags_exact_zeros(self):
+        edges = balanced_tree(3)
+        words = np.array([[0, 0], [32, 1], [64, 32], [1, 1]])
+        archive = angle_archive(words, edges, 7)
+        np.testing.assert_array_equal(archive["angle_words"], words)
+        np.testing.assert_array_equal(archive["tree_edges"], edges)
+        np.testing.assert_array_equal(archive["zero_angle_mask"], words == 0)
+        np.testing.assert_array_equal(archive["zero_vector_mask"], [
+            [False, True, True], [True, False, True], [True, True, False], [False, False, False],
+        ])
+        np.testing.assert_array_equal(
+            angle_archive(np.array([[1, 1]]), edges, 1)["zero_vector_mask"],
+            [[False, True, True]],
+        )
 
     def test_offsets_enforce_gap_when_unconstrained_minimum_fails(self):
         h = np.eye(2)

@@ -15,12 +15,16 @@ float64 and do not include angular quantization.
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 6000-step row, sparsity 3e-6 | 3.895500 | 32.444156 | 25.121324 | 51.752035 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, sparsity 1e-6 | 3.895500 | 25.121324 | 22.782202 | 52.071213 |
 | 9 | 127 | 45 | 0 | 16000 | 0 | warm from 1e-6 row, sparsity 3e-7 | 3.895500 | 22.782202 | 21.267387 | 52.775359 |
+| 9 | 127 | 45 | 0 | 22000 | 0 | warm from 3e-7 row, sparsity 5e-8 | 3.895499 | 21.267387 | 20.411681 | 54.089959 |
+| 9 | 127 | 45 | 0 | 26000 | 0 | warm from 5e-8 row, sparsity 1e-8 | 3.895499 | 20.411681 | 20.322013 | 54.251261 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, joint offsets, sparsity 1e-6 | 3.895500 | 25.121324 | 25.157698 | 50.653603 |
 | 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
 | 9 | 127 | 50 | 2 | 11000 | 600 | spectral, sparsity 5e-6 | 2.296247 | 1501.511761 | 29.913901 | 52.454551 |
 | 9 | 192 | 50 | 0 | 3000 | 400 | spectral | 2.296247 | 958.300160 | 32.475180 | 104.599175 |
 | 10 | 127 | 45 | 1 | 10500 | 500 | spectral, sparsity 5e-6 | 2.296247 | 1462.269326 | 27.289689 | 52.229232 |
 | 10 | 127 | 45 | 0 | 10000 | 0 | expanded 1e-6 apex row, sparsity 7e-7 | 2.296247 | 22.782202 | 21.809833 | 52.074223 |
+| 10 | 127 | 45 | 0 | 14000 | 0 | warm from preceding row, sparsity 2e-7 | 2.296247 | 21.809833 | 20.811530 | 53.119873 |
+| 10 | 160 | 45 | 0 | 14000 | 0 | expanded 10000-step 10-block row, sparsity 2e-7 | 2.296247 | 21.809833 | 16.226074 | 52.753788 |
 | 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
 | 12 | 160 | 45 | 0 | 10000 | 0 | expanded 1e-6 apex row, sparsity 7e-7 | 0.864122 | 22.782202 | 17.680975 | 52.251019 |
 | 16 | 200 | 45 | 0 | 3500 | 500 | spectral | 0.327567 | 797.910616 | 23.720532 | 97.103003 |
@@ -292,6 +296,76 @@ Adam warmup, sparsity `3e-6`, warm from the continuous sparse fallback)
 reached 17.877353 mHa continuous error₂. At 12 bits, rounding gave
 22.832157 mHa; fixed-word refitting reduced that to 20.344290 mHa
 at λ_eff = 59.992097, still outside the accuracy limit.
+
+### Compiler handoff: zero support, precision, and margins
+
+Best verified tables on this branch (each includes `angle_words` and
+`tree_edges`, with the 76 one-body rows before the block-major leaves):
+
+| Archive in `results/` | Error₂ (mHa) | Slack to 20 mHa | E_gap (Ha) | Slack above 3.914898 Ha | Verified cost |
+|:--|--:|--:|--:|--:|--:|
+| `dfthcsos_r10_b160_c45_b14_submission.npz` | 16.670390 | 3.329610 | 4.101535092 | 0.186637092 | 1,972,407,042.52 |
+| `dfthcsos_r12_b160_c45_b14_submission.npz` | 18.038032 | 1.961968 | 4.100071574 | 0.185173574 | 2,280,306,769.50 |
+| `dfthcsos_r16_b200_c45_sparse_b13_submission.npz` | 19.528434 | 0.471566 | 4.106511453 | 0.191613453 | 3,288,704,606.99 |
+
+For the 14-bit intermediate table, 41 leaf words are zero, but no word
+column has 16 zero leaf entries even if the compiler can choose groups.
+The 14-bit rounded apex-shape table has 36 such entries and likewise no
+group of 16. Choosing the least disruptive nonzero columns to hard-zero
+in each contiguous group of 16 leaves and refitting weights (150
+L-BFGS iterations, fixed leaves and identity offsets) did not preserve
+accuracy. The 5- and 6-bit runs used seed 0, sparsity `7e-7`, 150
+L-BFGS iterations per fit stage, and 2,000 straight-through Adam steps
+starting from the latest continuous fit for each shape.
+
+| Shape | brot | Treatment | Shared zero columns summed over groups of 16 | Continuous error₂ (mHa) | Word error₂ (mHa) | Slack (mHa) | Word λ_eff | Verified cost |
+|:--|--:|:--|--:|--:|--:|--:|--:|--:|
+| (12,160,45) | 14 | Round | 0 | 17.681 | 18.038 | 1.962 | 52.272 | 2,280,306,769.50 |
+| (12,160,45) | 14 | Zero 1 column/group | 120 | 17.681 | 111.995 | −91.995 | 110.265 | — |
+| (12,160,45) | 14 | Zero 3 columns/group | 360 | 17.681 | 277.208 | −257.208 | 172.799 | — |
+| (9,127,45) | 14 | Round | 0 | 20.322 | 20.701 | −0.701 | 54.268 | — |
+| (9,127,45) | 14 | Zero 1 column/group | 71 | 20.322 | 124.371 | −104.371 | 138.821 | — |
+| (9,127,45) | 14 | Zero 3 columns/group | 213 | 20.322 | 294.989 | −274.989 | 222.039 | — |
+| (9,127,45) | 5 | Straight-through/refit | 0 | 20.591 | 684.130 | −664.130 | 151.949 | — |
+| (9,127,45) | 6 | Straight-through/refit | 0 | 20.591 | 449.652 | −429.652 | 116.206 | — |
+| (12,160,45) | 5 | Straight-through/refit | 0 | 18.023 | 549.736 | −529.736 | 138.271 | — |
+| (12,160,45) | 6 | Straight-through/refit | 0 | 18.023 | 370.097 | −350.097 | 104.749 | — |
+
+Changing 1,024 distinct nonzero leaf words by +1 LSB at 14 bits
+(seed 0, without refitting) raised the intermediate table's word
+error₂ from 18.038032 to 18.060684 mHa and error₁ to 4.190107 mHa.
+This is a word-accuracy screen, not a compiled or verified cost.
+
+### Verified 10-block continuation
+
+The `(10,160,45)` continuation kept the earlier 10-block, 127-leaf
+fit and appended 33 leaves per block from the corresponding positions
+of the `(12,160,45)` continuous fit, with initial weights zero. It
+reached 16.226074 mHa continuous error₂ and λ_eff = 52.753788.
+
+| brot | J | Error₁ (mHa) | Error₂ (mHa) | λ_eff | Toffolis | Qubits | Cost |
+|--:|--:|--:|--:|--:|--:|--:|:--|
+| 12 | 8 | 3.166645 | 22.145672 | 52.849501 | — | — | Failed word accuracy |
+| 13 | 8 | 1.686811 | 17.996166 | 52.846340 | 49,025 | 798 | 2,067,451,865.14 (screen) |
+| 14 | 7 | 0.934589 | 16.670390 | 52.799901 | 47,167 | 792 | **1,972,407,042.52076** (verified) |
+
+The official verifier used 107,264 shots on PR #3 compiler head
+`2a44f6d`. The cost is 13.5% below the preceding best. The archive
+contains both zero masks: 47 leaf words and 269 decoded leaf vector
+coordinates are exactly zero. No word column has 16 zero leaf entries.
+
+```bash
+mkdir -p ten-block/dfthcsos
+cp results/dfthcsos_r10_b160_c45_b14_submission.npz ten-block/dfthcsos/submission.npz
+python -m vqcc.dfthcsos_circuits ten-block/dfthcsos/submission.npz ten-block/dfthcsos \
+  --brot 14 --batch-size 7
+python -m vqcc.verify_all ten-block --tasks dfthcsos
+```
+
+The archive SHA-256 is
+`b0e6e6baf1dadc821f58aa764c80cfe125505959bf228c240afd17afa092c4d5`;
+the verifier digest is
+`25fb904d4da557ba2a07d927fa3a552da2c43e92d60cf757fc626438632e4f10`.
 
 ### Seven-bit fitting experiment
 

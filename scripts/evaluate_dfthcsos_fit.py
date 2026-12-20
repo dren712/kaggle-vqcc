@@ -9,7 +9,7 @@ import numpy as np
 from dfthcsos.scoreinfra.dfthc_math import reconstruct_u_vectors
 from dfthcsos.verify import evaluate_circuits, evaluate_words, load_inputs, passes_accuracy
 from vqcc.dfthcsos_circuits import write_angle_k_family
-from vqcc.dfthcsos_factorize import balanced_tree, dictionary, encode_vectors, unpack_pairs
+from vqcc.dfthcsos_factorize import angle_archive, balanced_tree, dictionary, encode_vectors, unpack_pairs
 
 
 def main():
@@ -45,7 +45,7 @@ def main():
         return 1
 
     family = write_angle_k_family(words, args.brot, args.batch_size, args.out)
-    np.savez(submission, **{**inputs.params, "U": decoded}, tree_edges=edges, angle_words=words)
+    np.savez(submission, **{**inputs.params, "U": decoded, **angle_archive(words, edges, args.brot)})
     result = evaluate_circuits(load_inputs(submission), family, edges,
                                shots_per_address=args.shots_per_address)
     del result["angle_words"]

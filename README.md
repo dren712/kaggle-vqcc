@@ -35,6 +35,11 @@ The generator writes `submission.npz` and `angle_k_*.kmb`; omit
 It writes the candidate even when the accuracy targets are missed, then
 reports `FAIL` and exits nonzero. The default fit is experimental and is
 not known to pass the verifier or beat the public baseline.
+Quantized archives store `tree_edges` and `angle_words` in verifier order:
+the first `N` rows are one-body vectors, followed by `R × B` leaf rows in
+block-major order. The Boolean `zero_angle_mask` marks zero words, and
+`zero_vector_mask` marks mathematically zero decoded orbital coordinates,
+including quadrantal rotations that may leave floating-point roundoff.
 
 To run just the continuous fit with PyTorch (tested version: 2.5.1;
 use a CUDA build for GPU runs), set `--backend auto` for CUDA when available

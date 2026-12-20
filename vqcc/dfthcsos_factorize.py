@@ -232,6 +232,21 @@ def encode_vectors(vectors, edges, brot):
     return np.rint(angles * (1 << (brot - 1)) / np.pi).astype(np.int64) % (1 << brot)
 
 
+def angle_archive(words, edges, brot):
+    zero_vectors = np.ones((len(words), len(edges) + 1), dtype=bool)
+    zero_vectors[:, 0] = False
+    for k, (parent, child) in enumerate(edges):
+        word = words[:, k]
+        parent_zero = zero_vectors[:, parent].copy()
+        zero_vectors[:, child] = parent_zero | (word % (1 << (brot - 1)) == 0)
+        if brot > 1:
+            zero_vectors[:, parent] = parent_zero | (word % (1 << (brot - 1)) == 1 << (brot - 2))
+    return {
+        "tree_edges": edges, "angle_words": words,
+        "zero_angle_mask": words == 0, "zero_vector_mask": zero_vectors,
+    }
+
+
 def optimize_offsets(h_base, x, w, gap_base, gap_minimum, initial=None):
     r, _, c = w.shape
     mats = x.reshape(-1, *h_base.shape)
@@ -740,7 +755,7 @@ def factorize(r, b, c, brot, iterations, ridge, sparsity, seed, *, backend=None,
         energy_upper=reference.UPPER_ENERGY,
     )
     metrics = evaluate_words(inputs, words, edges, brot)
-    return {**params, "tree_edges": edges, "angle_words": words}, tracker, metrics
+    return {**params, **angle_archive(words, edges, brot)}, tracker, metrics
 
 
 def main():
