@@ -335,42 +335,44 @@ def signed_bits(value, width):
 
 def add_parity_terms(tape, dst, sources, terms):
     """Change basis on the quotient digits to avoid holding parity ancillas."""
-    layers = {False: [], True: []}
     indices = {j: i for i, j in enumerate(sources)}
     wires = list(sources.values())
+    digits = []
+    constant = terms.get((), 0)
     for key, coefficient in sorted(terms.items()):
-        if not coefficient:
+        if not key or not coefficient:
             continue
         mask = sum(1 << indices[j] for j in key)
         for bit, digit in signed_bits(coefficient, len(dst)):
-            rows = layers[digit < 0]
-            for row, pivots in rows:
-                if bit not in row and (not mask or insert_parity(pivots, mask)):
-                    row[bit] = mask
-                    break
-            else:
-                rows.append(({bit: mask}, {mask.bit_length() - 1: mask} if mask else {}))
-    for negative, rows in layers.items():
-        for row, _ in rows:
-            parities = [v for v in row.values() if v]
-            to_wire = dict(zip(parities, wires))
-            gates = parity_basis(parities, len(wires))
-            start = len(tape.gates)
-            for op, a, b in gates:
-                tape.gate(op, wires[a], wires[b])
-            basis_change = tape.gates[start:]
-            low = min(row)
-            target = dst[low:]
-            if negative:
-                frame(tape, False, target)
-            word = [to_wire.get(row[i], True) if i in row else False for i in range(low, len(dst))]
-            add(tape, word, target)
-            if negative:
-                frame(tape, False, target)
-            tape.gates.extend(reversed(basis_change))
+            digits.append((bit, mask, digit < 0))
+            if digit < 0:
+                constant -= 1 << bit
+    digits.extend((bit, 0, False) for bit in range(len(dst)) if constant & (1 << bit))
+    rows = []
+    for bit, mask, flip in sorted(digits):
+        for row, pivots in rows:
+            if bit not in row and (not mask or insert_parity(pivots, mask)):
+                row[bit] = (mask, flip)
+                break
+        else:
+            rows.append(({bit: (mask, flip)}, {mask.bit_length() - 1: mask} if mask else {}))
+    for row, _ in rows:
+        parities = [mask for mask, _ in row.values() if mask]
+        to_wire = dict(zip(parities, wires))
+        start = len(tape.gates)
+        for op, a, b in parity_basis(parities, len(wires)):
+            tape.gate(op, wires[a], wires[b])
+        for mask, flip in row.values():
+            if flip:
+                xor(tape, True, to_wire[mask])
+        basis_change = tape.gates[start:]
+        low = min(row)
+        word = [to_wire.get(row[i][0], True) if i in row else False for i in range(low, len(dst))]
+        add(tape, word, dst[low:])
+        tape.gates.extend(reversed(basis_change))
 
 
-def higher_order(tape, digits, fraction_bits=3):
+def higher_order(tape, digits, fraction_bits=2):
     """Fold the binomial correction into the shrinking signed-digit remainder."""
     word = digits[::-1]
     guard = tape.alloc()
@@ -386,6 +388,8 @@ def higher_order(tape, digits, fraction_bits=3):
         xor(tape, True, high)
         xor(tape, True, low)
         current = correction_coefficients(range(len(word) - 2, i - 1, -1), fraction_bits)
+        # The phase fit absorbs the error from dropping single-unit parity coefficients.
+        current = {key: value for key, value in current.items() if not key or abs(value) > 1}
         diff = {k: current.get(k, 0) - previous.get(k, 0) for k in current.keys() | previous.keys()}
         sources = {j: positions[j + fraction_bits + 2] for j in range(i, len(word) - 1)}
         add_parity_terms(tape, positions[:i + fraction_bits + 2], sources, diff)
@@ -404,19 +408,19 @@ def higher_order(tape, digits, fraction_bits=3):
 def main_division(tape, word, root, tail=4):
     """Divide the corrected numerator by the centered odd divisor."""
     shift = 8 - (len(word) - 20)
-    ext = [tape.alloc() for _ in range(8)]
+    ext = [tape.alloc() for _ in range(7)]
     for wire in ext:
         xor(tape, word[-1], wire)
-    xor(tape, True, ext[-1])
     register = [*word, *ext]
     high_divisor = [*root, True]
     divisor = [True, *high_divisor]
     width = len(divisor) + 1
     signs = {}
-    add_signed(tape, False, divisor, register[-width:])
+    # The first subtraction leaves a nonnegative remainder throughout the input domain.
+    add_signed(tape, False, divisor, register[26 - shift:])
     for bit in range(25, shift - 1, -1):
         i = bit - shift
-        sign = register[i + width]
+        sign = False if bit == 25 else register[i + width]
         add_signed(tape, sign, divisor, register[i:i + width])
         signs[bit] = sign
     window = register[:width - 1]
@@ -436,7 +440,7 @@ def main_division(tape, word, root, tail=4):
         signs[bit] = sign
     for bit in range(shift - 1):
         xor(tape, root[0], signs[bit])
-    digits = [window[-1], *(signs[i] for i in range(26))]
+    digits = [window[-1], *(signs[i] for i in range(25))]
     for wire in digits:
         xor(tape, True, wire)
     return digits
@@ -451,22 +455,24 @@ def rotate(tape, word, distance, control):
 def phase_angles():
     base = [0, *(1 << (27 + i) for i in range(1, 27))]
     wrap = [(1 << (54 + i)) - (base[i] if i < 7 else 0) for i in range(10)]
-    # Minimax offsets in 2**-64 turns for the two-fraction-bit arithmetic.
+    # Minimax offsets in 2**-64 turns for the sparsified two-fraction-bit correction.
     base_offsets = (
-        0, 12550788, 2430943, 14030830, -14427694, -9464046, -8232206,
-        -12955405, -22360943, -23968686, -13852127, 16003917, -3378544,
-        -7048726, -10043516, -11972665, 32199049, -9959477, 18188768,
-        -4169279, 31161962, 8006104, -18175817, -17796900, -19219482,
-        24684335, 131336205,
+        0, 1639894, 24585710, 4274595, 1816818, -3655672, -2787197,
+        19862572, 26478534, -1091078, 13858950, 19846496, 3366393, -11329331,
+        15521175, -19728477, 39202565, 18282239, 12011664, 14391824, -10393357,
+        -8561257, -1673938, -14460730, -29268165, -25860064, 70042299,
     )
     wrap_offsets = (
-        58032189, 210661566, 1073741824, 1073741824, 1073741824,
-        -1073741824, -1073741824, 0, 0, 0,
+        -52384883, 324523376, 761300205, 1684583117,
+        0, -2147483648, -2147483648, 0, 0, 0,
     )
     return [a + b for a, b in zip(base, base_offsets)], [a + b for a, b in zip(wrap, wrap_offsets)]
 
 
 def kickback(tape, word, flags, angles):
+    top = tape.alloc()
+    xor(tape, True, top)
+    word = [*word, top]
     route_start = len(tape.gates)
     for i, control in enumerate(flags):
         rotate(tape, word, 1 << i, control)
@@ -475,50 +481,59 @@ def kickback(tape, word, flags, angles):
     for wire, angle in zip(word, base):
         if angle:
             tape.gate("ZP", wire, angle)
-    for i in range(10):
-        threshold, target = tape.alloc(), tape.alloc()
-        # Disjoint prefixes describe exponent > i without a lookup.
-        start = len(tape.gates)
-        for j in range(len(flags)):
-            if (i >> j) & 1:
-                continue
-            controls = flags[j:]
-            for k in range(j + 1, len(flags)):
-                if not (i >> k) & 1:
-                    xor(tape, True, flags[k])
-            if len(controls) == 1:
-                xor(tape, controls[0], threshold)
-            else:
-                scratch = tape.alloc()
-                mark = len(tape.gates)
-                and_tree(tape, controls, scratch)
-                xor(tape, scratch, threshold)
-                tape.gates.extend((INVERSE.get(op, op), wires)
-                                  for op, wires in reversed(tape.gates[mark:-1]))
-                tape.free(scratch)
-            for k in range(j + 1, len(flags)):
-                if not (i >> k) & 1:
-                    xor(tape, True, flags[k])
-        predicate = tape.gates[start:]
-        tape.gate("AND", threshold, word[i], target)
-        tape.gate("ZP", target, wrap[i])
-        tape.gate("DROP", threshold, word[i], target)
-        tape.gates.extend((INVERSE.get(op, op), wires) for op, wires in reversed(predicate))
-        tape.free(target)
-        tape.free(threshold)
+    wrap_phase(tape, word, flags, wrap)
     tape.gates.extend(reversed(route))
+    xor(tape, True, top)
+    tape.free(top)
 
 
-def arithmetic(*, budget, fraction_bits):
-    tape = Tape(22, budget)
+def wrap_phase(tape, word, flags, angles):
+    # The exponent is in [0,10], so c*d and a*b*d both vanish.
+    a, b, c, d = flags
+    p, r, s, q, high, last = [tape.alloc() for _ in range(6)]
+    threshold, target = tape.alloc(), tape.alloc()
+    start = len(tape.gates)
+    for left, right, out in ((a, b, p), (b, c, r), (p, c, s), (a, c, q)):
+        tape.gate("AND", left, right, out)
+    xor(tape, b, a)
+    tape.gate("AND", a, d, high)
+    xor(tape, b, a)
+    tape.gate("AND", b, d, last)
+    products = tape.gates[start:]
+    predicates = (
+        (a, b, c, d, p, q, r, s, high), (b, c, d, r, last), (p, c, d, s),
+        (c, d), (d, q, r, s), (d, r), (d, s), (d,), (high,), (last,),
+    )
+    for i, controls in enumerate(predicates):
+        control = controls[0] if len(controls) == 1 else threshold
+        if control == threshold:
+            for signal in controls:
+                xor(tape, signal, threshold)
+        if angles[i] == 1 << 63:
+            tape.gate("CZ", control, word[i])
+        else:
+            tape.gate("AND", control, word[i], target)
+            tape.gate("ZP", target, angles[i])
+            tape.gate("DROP", control, word[i], target)
+        if control == threshold:
+            for signal in controls:
+                xor(tape, signal, threshold)
+    tape.undo(products)
+    tape.free(target)
+    tape.free(threshold)
+
+
+def arithmetic():
+    tape = Tape(22, 40)
     flags, root, digits = reciprocal_coordinates(tape, list(range(tape.width)), clear_remainder=True)
-    numerator = higher_order(tape, digits, fraction_bits)
+    tape.budget = 52
+    numerator = higher_order(tape, digits)
     word = main_division(tape, numerator, root)
     return tape, word, flags
 
 
 def build_circuit():
-    tape, word, flags = arithmetic(budget=56, fraction_bits=2)
+    tape, word, flags = arithmetic()
     forward = tape.gates[:]
     kickback(tape, word, flags, phase_angles())
     tape.gates.extend((INVERSE.get(op, op), wires) for op, wires in reversed(forward))

@@ -50,10 +50,11 @@ Use `--shots-per-x 1` for that quicker check; the script defaults to 64 shots pe
 circuit file. It uses radix-4 normalization and the
 [published centered square-root recurrence](https://www.kaggle.com/code/manwithacat/vqcc-invsqrt-the-square-root-stage-opened-up),
 followed by two corrective divisions, a higher-order correction on the signed
-digits, and the final reciprocal division. The correction changes parity basis
-in place and reuses temporary-AND carries through measurement-based cleanup.
-The circuit applies 33 rotations with fitted phase angles, then reverses the
-route and arithmetic to restore the input and clear scratch.
+digits, and the final reciprocal division. The correction packs signed parity
+terms into shared addends and reuses temporary-AND carries through
+measurement-based cleanup. The circuit applies 33 rotations with fitted phase
+angles, then reverses the route and arithmetic to restore the input and clear
+scratch.
 
 ```bash
 python -m vqcc.invsqrt_recurrence invsqrt.kmb
@@ -64,17 +65,27 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots**: score
-**161,435.7489051457**, **53 qubits**, **2,814 Toffolis**, and **33 rotations**.
-That is **2.685578×** the public target of 60,112.10585. Two independent
+**141,605.88669645018**, **52 qubits**, **2,489 Toffolis**, and **33 rotations**.
+That is **2.355697×** the public target of 60,112.10585. Two independent
 generations were byte-identical (SHA-256
-`b1103dfc05ad3f79fe5aed767fcbfa7f91c7a298cb2131ac7f8411efd537c600`).
+`8af9bb543646e73625f14f3298f3a3b1d73aa2bf325ff123911bdb7b957dab26`).
 
-This is not the 36-qubit apex layout. The first two divisions fit within 36
-qubits, but the full circuit uses 53. The final division alone holds 42 live
-lanes (including its sign extension), and the correction's adders raise the
-peak to 53. Phase routing uses a cyclic rotation controlled by the four
-exponent bits and ten wrap thresholds, not the published seven-predicate
-network.
+Toffoli counts include uncomputation; each peak counts live lanes in that
+stage, including values held from earlier stages.
+
+| Stage | Toffolis before → after | Peak live qubits before → after |
+|---|---:|---:|
+| Normalize, centered root, two corrective divisions | 738 → 738 | 40 → 40 |
+| Higher-order correction | 1,358 → 1,128 | 53 → 52 |
+| Final reciprocal division | 402 → 400 | 50 → 49 |
+| Phase route, kickback, and inverse route | 316 → 223 | 47 → 50 |
+| **Total / peak** | **2,814 → 2,489** | **53 → 52** |
+
+The final divider no longer stores the known-zero first remainder sign and
+holds 41 live lanes at exit, down from 42. The correction's carries still
+set the overall peak. The phase stage shares products across wrap thresholds
+but retains the four exponent-controlled cyclic rotations; it does not use
+the published seven-predicate inverse-shift network.
 
 ## Score
 
