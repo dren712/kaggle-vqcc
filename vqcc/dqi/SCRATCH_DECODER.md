@@ -469,3 +469,56 @@ route would need a reduced-output modular product that never
 holds all 69 dividend words alongside the locator, or a materially
 cheaper key-equation schedule. No demonstrated full-width layout
 met 0.95×, so no circuit was assembled or officially verified.
+
+## Reduced-output modular product: no-go projection
+
+For the final value reduction, stream the coefficients of one
+operand `A` in descending order and update a degree-<35 remainder
+`R <- (xR mod L) + A[i]·B`. This never allocates the 69-word
+dividend. Give this design a monic locator `L` with nonzero
+constant term and a precomputed inverse of that term. Multiplying
+`R` by `x` modulo `L` drops its high word, shifts the other words,
+then adds the high word times the 35 locator coefficients. This
+uses 34 field multiply-accumulates plus one rescale with HMR/CZ
+to erase the old word, priced from the existing 42-Toffoli
+product and packed-division kernels. The first shift is free
+because `R` is zero. Each of 35 coefficient steps then adds a
+35-word scalar multiple of `B`. The fixed padded product
+therefore costs `42 × (34 × 35 + 35 × 35) = 101,430` Toffolis
+forward. Scalar checks matched schoolbook reduction and inverted
+the shift in 140 cases across degrees 1–35; no new circuit was
+emitted.
+
+Even with the monic head implicit, retaining both operands
+requires four 35-word banks (locator tail, `A`, `B`, `R`):
+**1,680 qubits before scratch**. Even granting free streaming
+of `A` and complete reuse of the syndrome wires, this schedule
+still needs `L`, `B`, and `R` simultaneously: **1,260 qubits
+before scratch**. These are layout floors for the streaming
+schedule, not measured whole-circuit widths. The 863-qubit
+measurement was for the root sweep alone; it has no banks for
+the modular product's operands.
+
+| Direct BM + streaming modular product | Toffolis charged |
+| --- | ---: |
+| BM discrepancy (nonconstant terms) and forward pivot tracker | 79,901 |
+| Streaming modular product | 101,430 |
+| Root phase sweep | 45,045 |
+| **Floor with completely free restoration** | **226,376** |
+| Inverse product replay and pivot return | 104,891 |
+| **Subtotal with those return steps** | **331,267** |
+
+At 1,260 qubits, the zero-error apex budget is **161,255 mean
+Toffolis**. Even free restoration leaves this schedule at
+**1.404× apex**; the priced return steps raise it to **2.054×**.
+With both operands retained the corresponding floors are
+**2.496×** and **3.652×**. The return subtotal uses inverse Horner
+steps with local HMR/CZ cleanup. Measuring `R` directly does not
+give the earlier zero-Toffoli pure-convolution erase: reduction
+depends on the quantum locator, so the phase is not just a
+quadratic in the retained operand bits. Full BM/syndrome
+restoration, locator normalization/reciprocals, and the cost of
+computing the streamed coefficients are omitted. None is
+needed for the rejection: the forward floor already exceeds apex
+at the optimistic layout. No candidate was built or officially
+verified; PR #4 remains the decoder entry.
