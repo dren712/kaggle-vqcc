@@ -47,7 +47,9 @@ Use `--shots-per-x 1` for that quicker check; the script defaults to 64 shots pe
 ### Recurrence-based inverse-square-root generator
 
 `vqcc/invsqrt_recurrence.py` emits a complete circuit without reading a public
-circuit file. It uses radix-4 normalization and the
+circuit file. It uses radix-4 normalization with a zero-pruned butterfly
+and prefix-predicate cleanup (adapted from ThemBones' family-C normalizer,
+which credits Syed Asad Ali's Apache-2.0 zero-supported butterfly), and the
 [published centered square-root recurrence](https://www.kaggle.com/code/manwithacat/vqcc-invsqrt-the-square-root-stage-opened-up),
 followed by two corrective divisions, a higher-order correction on the signed
 digits, and the final reciprocal division. The correction packs signed parity
@@ -67,21 +69,21 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots**: score
-**127,017.12618133862**, **48 qubits**, **2,412 Toffolis**, and **33 rotations**.
-That is **2.113004×** the public target of 60,112.10585. Two independent
+**124,041.12618133862**, **48 qubits**, **2,350 Toffolis**, and **33 rotations**.
+That is **2.063497×** the public target of 60,112.10585. Two independent
 generations were byte-identical (SHA-256
-`e3dbe651f5180619173f9dcca05dc5384e1dc73524d2eaf92e78c23d451c1892`).
+`cefe8bfec3304330892a0b385289f311e2934767636d5efa6dc27e073a4612e5`).
 
 Toffoli counts include uncomputation; each peak counts live lanes in that
 stage, including values held from earlier stages.
 
 | Stage | Toffolis before → after | Peak live qubits before → after |
 |---|---:|---:|
-| Normalize, centered root, two corrective divisions | 738 → 738 | 40 → 40 |
+| Normalize, centered root, two corrective divisions | 738 → 676 | 40 → 40 |
 | Higher-order correction | 1,149 → 1,149 | 48 → 48 |
 | Final reciprocal division | 408 → 408 | 48 → 48 |
-| Phase route, kickback, and inverse route | 223 → 117 | 48 → 48 |
-| **Total / peak** | **2,518 → 2,412** | **48 → 48** |
+| Phase route, kickback, and inverse route | 117 → 117 | 48 → 48 |
+| **Total / peak** | **2,412 → 2,350** | **48 → 48** |
 
 The final divider holds 41 live lanes at exit. It clears the sign from
 row 24 after its last use and rebuilds it from the next quotient sign and

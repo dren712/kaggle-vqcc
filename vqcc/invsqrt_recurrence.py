@@ -200,54 +200,89 @@ def add_under_budget(tape, src, dst, carry=False):
     accept_trial(tape, best)
 
 
-def and_tree(tape, controls, flag):
-    mark = len(tape.gates)
-    while len(controls) > 2:
-        leaves = controls
-        controls = []
-        for a, b in zip(leaves[::2], leaves[1::2]):
-            out = tape.alloc()
-            tape.gate("AND", a, b, out)
-            controls.append(out)
-        if len(leaves) % 2:
-            controls.append(leaves[-1])
-    intermediate = tape.gates[mark:]
-    tape.gate("AND", *controls, flag)
-    tape.undo(intermediate)
-
-
-def zero_prefix(tape, controls, flag):
-    for q in controls:
-        xor(tape, True, q)
-    if len(controls) == 16:
-        # Collapse three leaves first, so the largest conjunction fits in 36 wires.
-        a, b, c = controls[:3]
-        head = tape.alloc()
-        and_tree(tape, [a, b, c], head)
-        and_tree(tape, [head, *controls[3:]], flag)
-        pair = tape.alloc()
-        tape.gate("AND", a, b, pair)
-        tape.gate("DROP", pair, c, head)
-        tape.gate("DROP", a, b, pair)
-        tape.free(pair)
-        tape.free(head)
-    else:
-        and_tree(tape, controls, flag)
-    for q in controls:
-        xor(tape, True, q)
+def normalization_swaps(length):
+    """Generate a low-bit-first butterfly, pruning swaps between known zeros."""
+    occupied = [set(range(length - k)) for k in range(length)]
+    for bit in range((length - 1).bit_length()):
+        distance = 1 << bit
+        for i in range(length - distance):
+            if i & distance:
+                continue
+            j = i + distance
+            select = [(bool(k & distance) ^ (i % distance < k % distance)) for k in range(length)]
+            if not any(s and (i in live or j in live) for s, live in zip(select, occupied)):
+                continue
+            for s, live in zip(select, occupied):
+                if s and ((i in live) != (j in live)):
+                    live.symmetric_difference_update((i, j))
+            yield i, j, [k for k, s in enumerate(select) if s != (select[k - 1] if k else False)]
 
 
 def normalize(tape, x):
-    """Map a nonzero word to x*4**k, recording k in four clean qubits."""
-    flags = []
-    for bit in reversed(range((len(x) // 2 - 1).bit_length())):
-        shift = 2 << bit
+    """Map a nonzero 22-bit word to x*4**k, recording k in four clean qubits."""
+    pairs = list(zip(x[-1:1:-2], x[-2:1:-2]))
+    prefixes = [True]
+    for a, b in pairs:
         flag = tape.alloc()
-        flags.append(flag)
-        zero_prefix(tape, x[-shift:], flag)
-        for i in reversed(range(len(x) - shift)):
-            tape.gate("CSWAP", flag, x[i], x[i + shift])
-    return flags[::-1]
+        xor(tape, True, a)
+        xor(tape, True, b)
+        if len(prefixes) == 1:
+            tape.gate("AND", a, b, flag)
+        else:
+            both = tape.alloc()
+            tape.gate("AND", a, b, both)
+            tape.gate("AND", prefixes[-1], both, flag)
+            tape.gate("DROP", a, b, both)
+            tape.free(both)
+        xor(tape, True, a)
+        xor(tape, True, b)
+        prefixes.append(flag)
+    selector = tape.alloc()
+    for i, j, terms in normalization_swaps(len(pairs) + 1):
+        for k in terms:
+            xor(tape, prefixes[k], selector)
+        for parity in (0, 1):
+            tape.gate("CSWAP", selector, x[2 * i + parity], x[2 * j + parity])
+        for k in terms:
+            xor(tape, prefixes[k], selector)
+    tape.free(selector)
+    flags = [tape.alloc() for _ in range(4)]
+    for i, wire in enumerate(flags):
+        for k in range(1 << i, len(prefixes), 1 << i):
+            xor(tape, prefixes[k], wire)
+    clear_normalization_prefixes(tape, prefixes[1:], flags)
+    return flags
+
+
+def clear_normalization_prefixes(tape, prefixes, flags):
+    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10 = prefixes
+    a, b, c, d = flags
+    for q in (p2, a):
+        xor(tape, q, p1)
+    tape.gate("DROP", p2, a, p1)
+    tape.free(p1)
+    for q in (p4, b, p6, d, p10):
+        xor(tape, q, p2)
+    tape.free(p2)
+    ab, either = tape.alloc(), tape.alloc()
+    tape.gate("AND", a, b, ab)
+    for q in (a, b, ab):
+        xor(tape, q, either)
+    for q in (p4, ab, p7, d):
+        xor(tape, q, p3)
+    for q in (c, d):
+        xor(tape, q, p4)
+    for target, control in ((p5, either), (p6, b), (p7, ab)):
+        xor(tape, d, target)
+        tape.gate("DROP", c, control, target)
+    xor(tape, d, p8)
+    tape.gate("DROP", d, either, p9)
+    tape.gate("DROP", d, b, p10)
+    for q in (a, b, ab):
+        xor(tape, q, either)
+    tape.gate("DROP", a, b, ab)
+    for q in (*prefixes[2:], either, ab):
+        tape.free(q)
 
 
 def centered_root(tape, x, digits=9):
