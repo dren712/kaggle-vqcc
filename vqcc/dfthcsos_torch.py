@@ -26,7 +26,7 @@ def decode_angles(angles, paths):
     return rows
 
 
-def _gram_objective(x, basis, diagonal, weights, sparsity):
+def _gram_objective(x, basis, diagonal, weights, sparsity, offsets=None):
     projected = x @ basis
     perp = x - projected @ basis.T
     gram_projected = projected @ projected.T
@@ -36,7 +36,10 @@ def _gram_objective(x, basis, diagonal, weights, sparsity):
     loss = loss + gram_perp.square().sum()
     if sparsity:
         l1 = (weights.square() + ABS_EPS).sqrt().sum(dim=1)
-        l1 = l1 + (weights.sum(dim=1).square() + ABS_EPS).sqrt()
+        end = weights.sum(dim=1)
+        if offsets is not None:
+            end = end + offsets
+        l1 = l1 + (end.square() + ABS_EPS).sqrt()
         loss = loss + (0.25 * sparsity) * l1.square().sum()
     return loss
 
@@ -106,7 +109,7 @@ def _fit_angle_words(u, w, reference_factor, edges, brot, sparsity, steps, devic
 
 
 def fit_gram(u, w, reference_factor, sparsity, iterations, *, device, seed,
-             adam_iterations=0):
+             adam_iterations=0, joint=None):
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -120,12 +123,13 @@ def fit_gram(u, w, reference_factor, sparsity, iterations, *, device, seed,
             torch.random.default_generator.manual_seed(seed)
             if device == "cuda":
                 torch.cuda.manual_seed(seed)
-            return _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterations)
+            return _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterations,
+                             joint)
     finally:
         torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
 
 
-def _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterations):
+def _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterations, joint):
     def tensor(a):
         return torch.as_tensor(a, dtype=torch.float32, device=device)
 
@@ -140,14 +144,33 @@ def _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterati
     weight_params = torch.nn.Parameter(tensor(w).clone(memory_format=torch.contiguous_format))
     weight_scale = tensor(1.0)
     r, _, c = w.shape
+    parameters = [v, weight_params]
+    offsets = None
+    if joint is not None:
+        h_base, gap_base, gap_floor, initial_offsets = joint
+        h_base = tensor(h_base)
+        pair_index = np.empty((u.shape[-1], u.shape[-1]), dtype=np.int64)
+        i, j = np.tril_indices(u.shape[-1])
+        pair_index[i, j] = pair_index[j, i] = np.arange(len(i))
+        pair_index = torch.as_tensor(pair_index, device=device)
+        offsets = torch.nn.Parameter(tensor(initial_offsets).contiguous() * 10)
+        parameters.append(offsets)
 
     def closure():
-        v.grad = weight_params.grad = None
+        for parameter in parameters:
+            parameter.grad = None
         rows = v / torch.linalg.vector_norm(v, dim=-1, keepdim=True)
         weights = weight_params * weight_scale
         phi = rows[..., p] * rows[..., q] * scale
         x = (weights.transpose(-1, -2) @ phi).reshape(r * c, -1)
-        loss = _gram_objective(x, basis, diagonal, weights, sparsity)
+        identity = None if offsets is None else offsets / 10
+        loss = _gram_objective(x, basis, diagonal, weights, sparsity, identity)
+        if identity is not None:
+            h = h_base - identity.flatten() @ x
+            eigenvalues = torch.linalg.eigvalsh((h / scale)[pair_index])
+            gap = gap_base + 2 * (-eigenvalues).relu().sum() + 0.5 * identity.square().sum()
+            loss = loss + sparsity * eigenvalues.abs().sum()
+            loss = loss + 1e-3 * (gap - gap_floor).square()
         loss.backward()
         return loss
 
@@ -161,18 +184,21 @@ def _fit_gram(u, w, reference_factor, sparsity, iterations, device, adam_iterati
             weight_params.div_(weight_scale)
 
     if adam_iterations:
-        adam = torch.optim.Adam([v, weight_params], lr=1e-3)
+        adam = torch.optim.Adam(parameters, lr=1e-3)
         schedule = torch.optim.lr_scheduler.CosineAnnealingLR(adam, adam_iterations, eta_min=1e-4)
         for _ in range(adam_iterations):
             adam.step(closure)
             schedule.step()
 
     lbfgs = torch.optim.LBFGS(
-        [v, weight_params], max_iter=iterations, history_size=50, line_search_fn="strong_wolfe",
+        parameters, max_iter=iterations, history_size=50, line_search_fn="strong_wolfe",
         tolerance_grad=0.0, tolerance_change=0.0,
     )
     lbfgs.step(closure)
     with torch.no_grad():
         rows = v.double()
         rows = rows / torch.linalg.vector_norm(rows, dim=-1, keepdim=True)
-        return rows.cpu().numpy(), (weight_params.double() * weight_scale).cpu().numpy()
+        result = (rows.cpu().numpy(), (weight_params.double() * weight_scale).cpu().numpy())
+        if offsets is not None:
+            return (*result, (offsets.double() / 10).cpu().numpy())
+        return result

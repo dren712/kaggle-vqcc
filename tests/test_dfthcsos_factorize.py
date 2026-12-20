@@ -42,6 +42,24 @@ class FactorizationTests(unittest.TestCase):
                 np.testing.assert_array_equal(fitted[:, 0], words)
 
     @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
+    def test_joint_torch_fit_moves_identity_offset_toward_gap_target(self):
+        from vqcc.dfthcsos_torch import fit_gram
+
+        u = np.array([[[1.0, 0.0]]])
+        w = np.ones((1, 1, 1))
+        reference = dictionary(u)[0].T
+        h = np.array([0.0, 0.0, 1.0])
+        initial = np.array([[0.1]])
+        rows, weights, offsets = fit_gram(
+            u, w, reference, 0, 100, device="cpu", seed=0,
+            joint=(h, 0, 1.0, initial),
+        )
+        x = (weights.swapaxes(-1, -2) @ dictionary(rows)).reshape(-1, 3)
+        gap = 2 * max(0, float(offsets[0, 0] * x[0, 0])) + 0.5 * np.sum(offsets**2)
+        self.assertAlmostEqual(gap, 1, places=4)
+        np.testing.assert_allclose(x.T @ x, reference @ reference.T, atol=1e-5)
+
+    @unittest.skipUnless(find_spec("torch"), "requires PyTorch")
     def test_tree_decoder_and_quantized_fit_match_verifier(self):
         import torch
         from data.verifiers.dfthcsos.scoreinfra.dfthc_math import reconstruct_u_vectors

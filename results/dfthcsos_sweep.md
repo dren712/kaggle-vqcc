@@ -13,11 +13,16 @@ float64 and do not include angular quantization.
 | 9 | 127 | 45 | 0 | 7000 | 0 | warm from 2000-step row, sparsity 0 | 3.895500 | 42.925064 | 32.271411 | 104.853871 |
 | 9 | 127 | 45 | 0 | 6000 | 0 | warm from 2000-step row, sparsity 1e-5 | 3.895500 | 42.925064 | 32.444156 | 53.202072 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 6000-step row, sparsity 3e-6 | 3.895500 | 32.444156 | 25.121324 | 51.752035 |
+| 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, sparsity 1e-6 | 3.895500 | 25.121324 | 22.782202 | 52.071213 |
+| 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, joint offsets, sparsity 1e-6 | 3.895500 | 25.121324 | 25.157698 | 50.653603 |
 | 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
+| 9 | 127 | 50 | 2 | 11000 | 600 | spectral, sparsity 5e-6 | 2.296247 | 1501.511761 | 29.913901 | 52.454551 |
 | 9 | 192 | 50 | 0 | 3000 | 400 | spectral | 2.296247 | 958.300160 | 32.475180 | 104.599175 |
+| 10 | 127 | 45 | 1 | 10500 | 500 | spectral, sparsity 5e-6 | 2.296247 | 1462.269326 | 27.289689 | 52.229232 |
 | 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
 | 16 | 200 | 45 | 0 | 3500 | 500 | spectral | 0.327567 | 797.910616 | 23.720532 | 97.103003 |
 | 16 | 200 | 45 | 0 | 2500 | 0 | warm from 3500-step row | 0.327567 | 23.720532 | 18.820176 | 96.373347 |
+| 16 | 200 | 45 | 0 | not retained | 0 | warm from gauge-polished archive, sparsity 3e-6 | 0.327566 | 19.061637 | 18.333314 | 53.914861 |
 | 80 | 250 | 4 | 0 | 12 | 0 | spectral | 11.743128 | 59.083250 | 48.066294 | 77.384896 |
 | 160 | 152 | 2 | 0 | 1 | 0 | spectral | 11.743128 | 11.743137 | 11.743141 | 117.309157 |
 | 290 | 76 | 1 | 0 | 1 | 0 | spectral | 19.858426 | 19.858426 | 19.858428 | 117.629988 |
@@ -200,6 +205,30 @@ Toffolis, and 800 total qubits. The cost was **5,478,410,066.780601**,
 1.37% below the `J=3` result; the fit metrics are unchanged.
 The verifier digest was
 `4539eced7e897186c74b4dff954acb54a52d50a7fa56c85026a1e69e3fcb1f58`.
+
+### Verified sparse continuation of the fallback
+
+Continuing the gauge-polished `(16,200,45)` fit on the T4 with sparsity
+`3e-6` reached 18.333314 mHa continuous error₂ and λ_eff = 53.914861.
+On PR #3 head `2a44f6d`, rounding on the balanced tree at `brot=14`
+and compiling at `J=7` gave error₁ = 0.817124 mHa, error₂ = 18.656673
+mHa, λ_eff = 53.884565, 87,794 total Toffolis and 793 qubits. The
+official verifier reported a cost of **3,751,477,991.2110476**, 31.5%
+below the previous verified best. This is still 15.4× the public apex.
+Our best apex-shape run reached 22.782202 mHa continuous error₂ and
+has not passed the verifier.
+
+Rebuild the exact circuits from the checked-in factor and angle-word
+archive (SHA-256
+`55eab8502186d8c36a1e8420ed15cfb8c3f201c154aa375644db588c060c8354`):
+
+```bash
+mkdir -p sparse/dfthcsos
+cp results/dfthcsos_r16_b200_c45_sparse_submission.npz sparse/dfthcsos/submission.npz
+python -m vqcc.dfthcsos_circuits sparse/dfthcsos/submission.npz sparse/dfthcsos \
+  --brot 14 --batch-size 7
+python -m vqcc.verify_all sparse --tasks dfthcsos
+```
 
 ### Seven-bit fitting experiment
 

@@ -606,7 +606,7 @@ def error_and_h(target, u, w, h_packed, offsets, n):
 
 def factorize(r, b, c, brot, iterations, ridge, sparsity, seed, *, backend=None,
               adam_iterations=0, continuous_only=False, initial_factors=None,
-              quantization_steps=0, tree="balanced"):
+              quantization_steps=0, tree="balanced", joint_offsets=False):
     from dfthcsos.scoreinfra import dfthc_math as math
     from dfthcsos.scoreinfra import reference
     from dfthcsos.verify import E_GAP_FLOOR, SubmissionInputs, evaluate_words
@@ -619,37 +619,57 @@ def factorize(r, b, c, brot, iterations, ridge, sparsity, seed, *, backend=None,
     target, reference_factor, u, w, tracker = initialize_factorization(
         ref["tei"], s, r, b, c, ridge, seed
     )
+    initial_offsets = None
     if initial_factors is not None:
         with np.load(initial_factors) as factors:
             u = np.asarray(factors["U"], dtype=np.float64)
             w = np.asarray(factors["W"], dtype=np.float64)
+            if joint_offsets and "H2_I" in factors:
+                initial_offsets = np.asarray(factors["H2_I"], dtype=np.float64)
         if u.shape != (r, b, n) or w.shape != (r, b, c):
             raise ValueError("initial factors must match the requested R, B, C and reference N")
         norms = np.linalg.norm(u, axis=-1, keepdims=True)
         if not (np.isfinite(norms).all() and np.all(norms > 0) and np.isfinite(w).all()):
             raise ValueError("initial factors must have finite weights and finite nonzero row norms")
         u = u / norms
+        if initial_offsets is not None:
+            if initial_offsets.shape != (r, c) or not np.isfinite(initial_offsets).all():
+                raise ValueError("initial H2_I must have shape (R, C) and finite values")
+            initial_offsets = initial_offsets - w.sum(axis=1)
     gap_base = reference.UPPER_ENERGY - ref["ecore"] + ref["electrons"] * beta_1
     h_base = ref["h1_thc"] - 0.5 * ref["electrons"] * s + beta_1 * np.eye(n)
     p, q, scale = symmetric_pairs(n)
     h_packed = h_base[p, q] * scale
     zero = np.zeros((r, c))
+    joint = None
+    if joint_offsets:
+        if backend is None:
+            raise ValueError("joint offsets require a PyTorch backend")
+        if initial_offsets is None:
+            initial_offsets = ridge_offsets(packed_factors(u, w), h_packed, ridge).reshape(r, c)
+        joint = (h_packed, gap_base, E_GAP_FLOOR + CONTINUOUS_GAP_MARGIN, initial_offsets)
     tracker["seed_error_2"], _ = error_and_h(target, u, w, h_packed, zero, n)
 
+    offsets = None
     if backend is None:
         u, w = _StageOneFit(u, w, reference_factor, sparsity).optimize(iterations)
     else:
         from vqcc.dfthcsos_torch import fit_gram
 
-        u, w = fit_gram(
+        fit = fit_gram(
             u, w, reference_factor, sparsity, iterations, device=backend, seed=seed,
-            adam_iterations=adam_iterations,
+            adam_iterations=adam_iterations, joint=joint,
         )
+        u, w = fit[:2]
+        if joint is not None:
+            offsets = fit[2]
     x = packed_factors(u, w)
     tracker["stage1_error_2"], _ = error_and_h(target, u, w, h_packed, zero, n)
-    offsets = ridge_offsets(x, h_packed, ridge).reshape(r, c)
+    ridge_seed = ridge_offsets(x, h_packed, ridge).reshape(r, c)
+    if offsets is None:
+        offsets = ridge_seed
     tracker["zero_offset_h_fro"] = float(np.linalg.norm(h_packed))
-    tracker["ridge_offset_h_fro"] = float(np.linalg.norm(h_packed - offsets.ravel() @ x))
+    tracker["ridge_offset_h_fro"] = float(np.linalg.norm(h_packed - ridge_seed.ravel() @ x))
 
     continuous_gap_floor = E_GAP_FLOOR + CONTINUOUS_GAP_MARGIN
     if continuous_only:
@@ -740,6 +760,8 @@ def main():
                         help="optional PyTorch Adam steps before L-BFGS")
     parser.add_argument("--initial-factors", type=Path, help="warm-start NPZ with matching U and W")
     parser.add_argument("--tree", choices=("balanced", "affinity"), default="balanced")
+    parser.add_argument("--joint-offsets", action="store_true",
+                        help="fit the one-body offsets together with the Gram factors on PyTorch")
     parser.add_argument("--quantization-steps", type=int, default=0,
                         help="Adam steps with straight-through angles before the fixed-word refit")
     parser.add_argument("--continuous-only", action="store_true",
@@ -759,6 +781,8 @@ def main():
     if args.quantization_steps < 0 or (args.quantization_steps and
                                        (args.backend == "numpy" or args.continuous_only)):
         parser.error("quantization-steps must be non-negative and requires a quantized PyTorch fit")
+    if args.joint_offsets and args.backend == "numpy":
+        parser.error("--joint-offsets requires a PyTorch backend")
     if args.continuous_only and args.emit_circuits:
         parser.error("--continuous-only cannot emit circuits")
     if not args.emit_circuits and (args.batch_size is not None or args.block_size is not None):
@@ -781,7 +805,7 @@ def main():
         backend=None if args.backend == "numpy" else args.backend,
         adam_iterations=args.adam_iterations, continuous_only=args.continuous_only,
         initial_factors=args.initial_factors,
-        quantization_steps=args.quantization_steps, tree=args.tree,
+        quantization_steps=args.quantization_steps, tree=args.tree, joint_offsets=args.joint_offsets,
     )
     if args.emit_circuits:
         write_angle_k_family(
