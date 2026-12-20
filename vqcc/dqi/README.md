@@ -43,6 +43,76 @@ with 102,400 shots each:
 
 The default cost is 1.0002279367× the target public apex of 304972132671.94635.
 
+## Public-apex structural comparison
+
+The optional apex-derived variant builds from the same source with local
+decoder rewrites, not from the public KMB:
+
+```sh
+scripts/regenerate_verify_dqi.sh data/dqi-aligned --apex-derived
+```
+
+The comparison uses the ordered `CCX`/`CCZ` sequences, then aligns all
+instructions around the edits. The first 105,679 Toffoli-like operations
+match. Lines below are one-based in the release's canonical Kickmix KMX
+dump, not in the compressed stage files.
+
+| Release location | Static Toffolis saved | Change |
+| --- | ---: | --- |
+| Field 2 to root-1330 phase, 34,475,313 | 1 | Reuse an AND carrier with measurement and a conditional phase correction |
+| Field 3 to field 4, 46,966,615 | 1 | Remove one measurement-conditioned cubic phase term |
+| Field 3 to field 4, 49,422,944–49,429,541 | 9 | Reuse nine AND carriers using Clifford basis changes and measurement |
+| Return, 53,727,130–53,729,444 | 21 | Phase producer rewrites |
+| Return, 55,071,988–55,072,816 | 21 | Phase producer rewrites |
+| Return, 60,194,116–60,194,149 | 12 | Replace the tail of an AND chain with a CNOT |
+| Return, 60,242,538–60,246,210 | 17 | Phase producer rewrites |
+| Return, 60,277,989–60,278,332 | 9 | Phase producer rewrites |
+| Return, 60,980,918–60,993,254 | 23 | Phase producer rewrites |
+| Return, 60,994,049–60,994,126 | 3 | Omit three product toggles |
+| **Total** | **117** | **318,972 → 318,855** |
+
+The return also replaces 19 CCX operations with measurement-based
+uncomputation plus a guarded CCX fallback. Those fallbacks are not
+constant-zero: whether the compute ran and whether the uncompute is reached
+can differ. The 117-gate total counts them. Changes such as omitting a
+zero-test tail are not claimed equivalent on every input.
+
+The files in `rewrites/` contain stage-local edits: one-based original
+line, removed and replacement line counts, SHA-256 of the removed bytes,
+then the replacement KMX lines. The generator checks the replaced bytes
+and the final KMB hash. The public comparison circuit is Youichi Wada's
+`52c16613d889` (see [NOTICE](NOTICE)); the apex-derived variant retains
+the release selector and gauge stages and is not byte-identical to it.
+
+Official verification of the apex-derived build
+(`f3685541e9f6046dbd642a2c561901bbd8f5ac4b3773335f3c1d50e50ef4b494`):
+
+| Salt (102,400 shots) | Status | Value / phase errors | Qubits | Mean / static Toffolis | Repetition factor | Cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Default | PASS | 0 / 0 | 900 | 316069.4809960938 / 318855 | 1.1912604648115832 | 304982072243.77167 |
+| `private_audit_1` | PASS | 0 / 0 | 900 | 316067.3907324219 / 318855 | 1.1912604648115832 | 304980055304.50824 |
+
+The default cost is **1.0000325917×** the public-apex default cost. Matching
+its static count did not match its mean of 316059.180078125 Toffolis per
+shot. The verifier seeds the shot and measurement draws from the circuit
+hash, so equal static counts do not imply equal scores.
+
+## Leaderboard targets and the width floor
+
+The official verifier requires 70 disjoint quantum syndrome registers of
+12 qubits each and checks that all are restored. Thus every valid circuit
+uses at least 840 physical qubits; 700 or 525 qubits cannot meet this
+interface. At 840 qubits, keeping the public-apex Toffoli mean and
+repetition factor would reach only **0.8711×** the apex cost.
+
+Holding the zero-error repetition factor fixed, these are the approximate
+mean-Toffoli budgets for the requested DQI cost ratios:
+
+| Target ratio | At 900 qubits | At the 840-qubit floor |
+| --- | ---: | ---: |
+| 0.61× | 192,796 | 221,322 |
+| 0.34× | 107,460 | 123,360 |
+
 ## Source layout
 
 - `selector.py` maps input bits to 4,024 twelve-bit residuals, sorts them with an odd-even sorting network, selects lambda, and clears mu. It also emits the gauge application, root-1330 phase contribution, and final gauge restoration. Each row of `selector/residual_maps.tsv` gives one input word’s twelve GF(2) parity masks for one residual.

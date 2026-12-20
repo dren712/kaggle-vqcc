@@ -1456,3 +1456,20 @@ third_party__syed3000_invsqrt__NOTICE
 
 Copyright 2026 Syed Asad Ali. Licensed under Apache-2.0.
 Credits: Syed Asad Ali, working with a team of AI agents (GPT-6 Astra Pro, Gemini 4 Argon, Fable 5.2, Mythos 5.2 and Opus 5.5), with Claude Science supporting the research.
+
+DQI apex-derived rewrite data (Apache-2.0)
+
+- Original circuit builder: Syed Asad Ali (syed3000/vqcc-own-circuit-portfolio).
+- DQI 900Q d601314d base: ViberTeam (anazemcev/q26z-alder19).
+- DQI Region 2 phase-sign rewrite: Atakan Aldemir.
+- DQI GF(2) carrier reuse in the 111.62M window: Areeb Ali.
+- Upstream public library and refinements: James Barlow (manwithacat),
+  Sargis Khachatryan (avazaku), Kaliden Aiarys, varianceofx, Vladislav
+  Lavrentev, maoxin123, and Google Quantum AI.
+- Sprint 10 additions: Youichi Wada (youichwada), Region 2-only isolation
+  on d601314d and two-window GF(2) carrier reuse (96.68M: -1 Toffoli;
+  111.62M: -9 Toffolis).
+  https://www.kaggle.com/code/youichwada/vqcc-33-64372-two-window-dqi-coset-dfthc
+- This repository derived local KMX rewrites by aligning the compiled
+  decoder with Tony Li's 32.85306 generator. Its selector and gauge code
+  were not replaced by the public apex's compiled artifact.
