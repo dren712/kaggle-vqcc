@@ -594,7 +594,44 @@ def _translated_products(table, baseline_table, baseline_products):
     return best
 
 
-def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False):
+def _binary_span(vectors, masks):
+    pivots = {}
+    dependencies = []
+
+    def reduce(vector, mask=0):
+        while vector:
+            entry = pivots.get(vector.bit_length())
+            if entry is None:
+                break
+            pivot, combination = entry
+            vector ^= pivot
+            mask ^= combination
+        return vector, mask
+
+    for vector, mask in zip(vectors, masks):
+        vector, mask = reduce(vector, mask)
+        if vector:
+            pivots[vector.bit_length()] = vector, mask
+        else:
+            dependencies.append(mask)
+    return reduce, dependencies
+
+
+def _batch_parity_span(delta, previous):
+    word_bits = delta.shape[1]
+    _, kernel = _binary_span(_bit_rows(delta.T), (1 << j for j in range(word_bits)))
+    columns = _bit_rows(previous.T)
+    parities = []
+    for mask in kernel:
+        parity = 0
+        for j in _set_bits(mask):
+            parity ^= columns[j]
+        if parity:
+            parities.append((parity, mask))
+    return _binary_span((v for v, _ in parities), (m for _, m in parities))[0]
+
+
+def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False, previous=None):
     addresses, batch_size = delta.shape
     address_bits = (addresses - 1).bit_length()
     low_bits, passes = plan
@@ -609,6 +646,12 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False):
     truth = truth.reshape(high_count, low_count, word_bits)
     coeff = _low_mobius(truth)
     search_translation = mixed and low_bits == 4 and len(passes) == 1 and high_count > 1
+    parity_span = None
+    if previous is not None and search_translation:
+        previous_bits = ((previous.astype(np.uint64)[..., None]
+                          >> np.arange(brot, dtype=np.uint64)) & 1)
+        parity_span = _batch_parity_span(truth.reshape(-1, word_bits)[:addresses],
+                                        previous_bits.reshape(addresses, word_bits))
 
     builder = km.CircuitBuilder()
     selection = list(builder.create_quantum_register(address_bits, "selection"))
@@ -618,19 +661,41 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False):
     tmp_a, tmp_b = work[low_workspace:low_workspace + 2]
     high_selection = selection[low_bits:]
 
+    def low_reuse(shift):
+        if parity_span is None:
+            return {}
+        coords = np.arange(addresses)
+        coords = (coords & (low_count - 1)) ^ (0 if shift is None else shift[coords >> low_bits])
+        indices = [m for m in range(low_count) if m.bit_count() > 1]
+        monomials = _bit_rows((coords[None, :] & np.array(indices)[:, None])
+                              == np.array(indices)[:, None])
+        reused = {}
+        for index, vector in zip(indices, monomials):
+            remainder, mask = parity_span(vector)
+            if not remainder and mask:
+                reused[index] = mask
+        return reused
+
     def and_wire(a, b, pool, computed):
         target = next(pool)
         builder.init_and(a, b, target)
         computed.append((a, b, target))
         return target
 
-    def monomials(inputs, size, prefix, pool, computed):
+    def monomials(inputs, size, prefix, pool, computed, reused=None, copied=None):
         wires = [prefix]
         for m in range(1, size):
             bit = m & -m
             q = inputs[bit.bit_length() - 1]
             parent = wires[m ^ bit]
-            wires.append(q if parent is True else and_wire(parent, q, pool, computed))
+            if reused and m in reused:
+                target = next(pool)
+                copied.append((reused[m], target))
+                for j in _set_bits(reused[m]):
+                    builder.cx(output[j], target)
+                wires.append(target)
+            else:
+                wires.append(q if parent is True else and_wire(parent, q, pool, computed))
         return wires
 
     def cleanup(computed):
@@ -666,24 +731,29 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False):
             products = _paired_products([values[1:] for values in bit_tables], size)
         translation = []
         if search_translation:
-            shift, bit_tables, products = _translated_products(truth[rows], bit_tables, products)
+            candidates = [(None, bit_tables, products),
+                          _translated_products(truth[rows], bit_tables, products)]
             if addresses % low_count:
                 completed = truth[rows]
                 completed[-1] = _complete_low_tail(coeff[rows], addresses % low_count)
                 completed_coeff = _low_mobius(completed).transpose(2, 1, 0)
                 completed_bits = [_bit_rows(values) for values in completed_coeff]
                 completed_products = _paired_products([values[1:] for values in completed_bits], size)
-                candidate = _translated_products(completed, completed_bits, completed_products)
-                if len(candidate[2]) < len(products):
-                    shift, bit_tables, products = candidate
+                candidates.extend([(None, completed_bits, completed_products),
+                                   _translated_products(completed, completed_bits, completed_products)])
+            shift, bit_tables, products, reused = min(
+                ((*candidate, low_reuse(candidate[0])) for candidate in candidates),
+                key=lambda candidate: len(candidate[2]) - len(candidate[3]),
+            )
             if shift is not None:
                 for q, mask in zip(selection[:low_bits], _bit_rows(
                         ((shift[None, :] >> np.arange(low_bits)[:, None]) & 1))):
                     translation.extend((wire, q) for wire in high_wires(mask))
                 for control, target in translation:
                     builder.cx(control, target)
+            copied = []
             low = monomials(selection[:low_bits], low_count, True,
-                            iter(work[:low_workspace]), low_computed)
+                            iter(work[:low_workspace]), low_computed, reused, copied)
         high_corrections = [values[0] for values in bit_tables]
         low_corrections = [0] * word_bits
         for j, k, p, q, fanout in products:
@@ -730,6 +800,9 @@ def _compile_paired(delta, brot, plan, *, tensor=False, mixed=False):
                 builder.cx(low[j], output[m])
         if search_translation:
             cleanup(low_computed)
+            for mask, target in reversed(copied):
+                for j in _set_bits(mask):
+                    builder.cx(output[j], target)
             for control, target in reversed(translation):
                 builder.cx(control, target)
         cleanup(computed)
@@ -749,6 +822,8 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
     Paired modes accept low_bits=2, 3, or 4. Paired-CP also tries a greedy
     tensor decomposition before exact finishing. Paired-mixed tries a
     high-dependent coordinate translation for single-bank 4-bit splits.
+    Paired-legal additionally specializes on adjacent batch states; it
+    is experimental and does not promise XOR on arbitrary word inputs.
     """
     words = np.asarray(angle_words)
     brot, batch_size = index(brot), index(batch_size)
@@ -764,7 +839,7 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
     automatic = method is None and block_size is None and low_bits is None
     if method is None:
         method = "qroam" if block_size is not None else "paired"
-    paired = method in ("paired", "paired-cp", "paired-mixed")
+    paired = method in ("paired", "paired-cp", "paired-mixed", "paired-legal")
     if (not paired and method not in ("qroam", "bilinear")
             or method != "qroam" and block_size is not None):
         raise ValueError("invalid compilation method or block_size is QROAM-only")
@@ -788,15 +863,17 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, meth
     deltas = (table if k == 0 else table ^ tables[k - 1] for k, table in enumerate(tables))
     if method == "bilinear":
         return tuple(_compile_bilinear(delta, brot) for delta in deltas)
-    if method in ("paired", "paired-cp", "paired-mixed"):
-        def cheapest(delta):
+    if paired and method != "qroam":
+        def cheapest(delta, previous):
             circuits = (_compile_paired(delta, brot, plan, tensor=method == "paired-cp",
-                                        mixed=method == "paired-mixed")
+                                        mixed=method in ("paired-mixed", "paired-legal"),
+                                        previous=previous)
                         for plan in plans)
             return min(circuits, key=lambda c: (c.operation_statistics().num_toffoli_like,
                                                 c.num_qubits))
 
-        return tuple(cheapest(delta) for delta in deltas)
+        return tuple(cheapest(delta, tables[k - 1] if k and method == "paired-legal" else None)
+                     for k, delta in enumerate(deltas))
     return tuple(_compile_delta(delta, brot, size) for delta in deltas)
 
 
@@ -827,7 +904,8 @@ def main():
     parser.add_argument("--brot", type=int, required=True)
     parser.add_argument("--batch-size", type=int, required=True)
     parser.add_argument("--block-size", type=int)
-    parser.add_argument("--method", choices=("qroam", "bilinear", "paired", "paired-cp", "paired-mixed"),
+    parser.add_argument("--method", choices=("qroam", "bilinear", "paired", "paired-cp", "paired-mixed",
+                                             "paired-legal"),
                         help="default: paired, with QROAM fallback when the bank does not fit")
     parser.add_argument("--low-bits", type=int, choices=(2, 3, 4))
     args = parser.parse_args()

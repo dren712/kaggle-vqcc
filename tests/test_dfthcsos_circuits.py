@@ -282,6 +282,32 @@ class AngleCompilerTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(recovered, words)
 
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_legal_pair_reuses_exact_invariant_parity_and_clears_words(self):
+        addresses = np.arange(64)
+        parity = (addresses & 3) == 3
+        change = parity & ((addresses & 16) != 0)
+        words = np.stack((parity, parity, parity, parity ^ change), axis=1).astype(int)
+        baseline = build_angle_k_family(words, 1, 2, method="paired-mixed", low_bits=4)
+        legal = build_angle_k_family(words, 1, 2, method="paired-legal", low_bits=4)
+        self.assertEqual(legal[0].operation_statistics().num_toffoli_like,
+                         baseline[0].operation_statistics().num_toffoli_like)
+        self.assertLess(legal[-1].operation_statistics().num_toffoli_like,
+                        baseline[-1].operation_statistics().num_toffoli_like)
+        recovered, _, _ = recover_words_from_circuits(
+            legal, num_vectors=len(words), num_angles=4, seed=5
+        )
+        np.testing.assert_array_equal(recovered, words)
+
+    def test_legal_mode_with_no_invariant_signal_and_excess_width(self):
+        legal = build_angle_k_family(np.zeros((32, 2), int), 1, 1,
+                                     method="paired-legal", low_bits=4)
+        baseline = build_angle_k_family(np.zeros((32, 2), int), 1, 1,
+                                        method="paired-mixed", low_bits=4)
+        self.assertEqual(tuple(map(str, legal)), tuple(map(str, baseline)))
+        with self.assertRaisesRegex(ValueError, "128-qubit"):
+            build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="paired-legal")
+
     def test_default_uses_paired_when_it_fits_and_qroam_when_it_does_not(self):
         words = np.random.default_rng(6).integers(0, 128, size=(9, 5))
         (default,) = build_angle_k_family(words, 7, 5)
