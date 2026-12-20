@@ -179,3 +179,16 @@ The gauge-polished archive SHA-256 is
 `cc85e2e5f63e8f280bb17c6b712dfaf43cc662a5977a12694d4e30c694a396a4`.
 The verifier submission digest is
 `b76d1b6a1c64697b821a84259b1c3ccac89bc1f7dfffb961694f39367a4b2cf7`.
+
+### Recompiled on PR #3 head `2a44f6d`
+
+Rebuilding the same gauge-polished archive with the updated default ANGLE
+compiler and the commands above passed again over 209,664 shots. The fit
+is unchanged (error₂ = 19.061637 mHa, error₁ = 0.442236 mHa,
+λ_eff = 82.037671), while ANGLE Toffolis fell to 80,160. The verifier
+reported 91,496 total Toffolis, 740 total qubits and cost
+**5,554,527,899.82385**, 9.9% below the earlier gauge result.
+The verifier submission digest for this compiler is
+`1b9805234b2417e2e629dc82e6ccde74756c28ae92336c74029a813659ece962`.
+The 21,090-Toffoli apex comparison above is historical, not a measurement
+of this updated compiler.
