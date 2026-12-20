@@ -1,0 +1,99 @@
+import unittest
+
+import kickmix as km
+import numpy as np
+
+from vqcc.invsqrt_recurrence import (
+    Tape,
+    centered_root,
+    first_division,
+    normalize,
+    reciprocal_coordinates,
+)
+
+
+def read(sim, wires):
+    return (1 << np.arange(len(wires))) @ sim.read_across_shots(
+        km.array([km.q(q) for q in wires])
+    ).astype(np.int64)
+
+
+def division_reference(rem, divisor, schedule):
+    word = np.zeros_like(rem)
+    for shift in reversed(range(11)):
+        sign = rem < 0
+        word = 2 * word + sign
+        rem = rem - np.where(sign, -1, 1) * (divisor << shift)
+    high = divisor >> 1
+    for cut in schedule:
+        sign = rem < 0
+        word = 2 * word + sign
+        truncated = high
+        if cut:
+            truncated = (((high >> (cut + 1)) + ((high >> cut) & 1)) << (cut + 1)) - (high & 1)
+        rem = 2 * rem - np.where(sign, -1, 1) * (2 * truncated + 1)
+    return 2 * word + (rem < 0)
+
+
+def check_inputs(xs, phase_seeds):
+    x = list(range(22))
+    tape = Tape(len(x))
+    flags = normalize(tape, x)
+    delta, root = centered_root(tape, x)
+    front = tape.circuit()
+    first_digits, _, _ = first_division(tape, delta, root)
+    first_divided = tape.circuit()
+
+    tape = Tape(len(x))
+    flags2, root2, digits = reciprocal_coordinates(tape, x)
+    divisions = tape.circuit()
+    round_trip = tape.circuit(uncompute=True)
+    assert round_trip.num_qubits == 36
+
+    bits = ((xs[None, :] >> np.arange(len(x))[:, None]) & 1).astype(bool)
+    k = (21 - np.floor(np.log2(xs)).astype(np.int64)) // 2
+    n = xs << (2 * k)
+    d = 2 * np.sqrt(n >> 6).astype(np.int64) + 1
+    rem = n - 16 * d * d
+    mask = (1 << 20) - 1
+    first = division_reference(rem << 5, d, (0, 0, 1, 2, 3, 4, 5, 6))
+    second_word = mask - 2 * first
+    second = division_reference(second_word, d, (0, 0, 2, 3, 4, 5, 6, 7))
+
+    def run(circuit, seed):
+        sim = km.Simulator(batch_size=len(xs), seed=seed)
+        sim.write_across_shots(km.array([km.q(q) for q in x]), bits)
+        sim.do(circuit)
+        return sim
+
+    sim = run(front, phase_seeds[0])
+    np.testing.assert_array_equal(read(sim, flags), k)
+    np.testing.assert_array_equal(read(sim, delta), rem % (1 << 15))
+    np.testing.assert_array_equal(read(sim, root), (d >> 1) - 128)
+    sim = run(first_divided, phase_seeds[0])
+    np.testing.assert_array_equal(read(sim, first_digits[::-1]), first)
+    sim = run(divisions, phase_seeds[0])
+    np.testing.assert_array_equal(read(sim, flags2), k)
+    np.testing.assert_array_equal(read(sim, root2), (d >> 1) - 128)
+    np.testing.assert_array_equal(read(sim, digits[::-1]), second)
+    for seed in phase_seeds:
+        sim = run(round_trip, seed)
+        np.testing.assert_array_equal(read(sim, x), xs)
+        assert not read(sim, list(range(22, 36))).any()
+        assert not any(sim.read_shot_phase(i) for i in range(len(xs)))
+
+
+class RecurrenceTest(unittest.TestCase):
+    def test_coordinates_and_inverse(self):
+        rng = np.random.default_rng(1)
+        xs = np.concatenate((
+            np.arange(1, 1025),
+            4 ** np.arange(11),
+            4 ** np.arange(1, 11) - 1,
+            rng.integers(1, 3133453, size=7158),
+        ))
+        check_inputs(xs, [7, 57, 1023])
+
+
+if __name__ == "__main__":
+    unittest.main()

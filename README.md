@@ -44,6 +44,27 @@ cost **456,606.45499**, **84 qubits**, **5,164 Toffolis** and **38 rotations**.
 This is **7.595915×** the public target of 60,112.10585, not an improvement over it.
 Use `--shots-per-x 1` for that quicker check; the script defaults to 64 shots per input.
 
+### In-place arithmetic rebuild (work in progress)
+
+`vqcc/invsqrt_recurrence.py` emits the radix-4 normalization, centered
+digit-by-digit square root, and two corrective divisions used by the public
+family-C approach. The [published root construction](https://www.kaggle.com/code/manwithacat/vqcc-invsqrt-the-square-root-stage-opened-up)
+describes the interface from the square root to the divisions. The arithmetic
+uses measured temporary-AND cleanup where scratch fits and in-place carries
+where it does not. This part takes **36 qubits** and **950 Toffoli-like
+operations** for the forward and inverse stages combined.
+
+```bash
+python -m unittest vqcc.test_invsqrt_recurrence
+```
+
+The test checks the exponent, signed centered remainder, divisor, both division
+words, and a clean inverse with no residual phase. The inverse here is the
+arithmetic stage's inverse, **not** the final seven-predicate shift. The
+higher-order correction, final reciprocal division, and 33-rotation phase
+router are not integrated, so this module does not yet replace the complete
+interpolation prototype above or produce a verifier submission.
+
 ## Score
 
 Score = geometric mean over tasks of `reference_cost / cost`.
