@@ -17,6 +17,7 @@ float64 and do not include angular quantization.
 | 9 | 127 | 45 | 0 | 16000 | 0 | warm from 1e-6 row, sparsity 3e-7 | 3.895500 | 22.782202 | 21.267387 | 52.775359 |
 | 9 | 127 | 45 | 0 | 22000 | 0 | warm from 3e-7 row, sparsity 5e-8 | 3.895499 | 21.267387 | 20.411681 | 54.089959 |
 | 9 | 127 | 45 | 0 | 26000 | 0 | warm from 5e-8 row, sparsity 1e-8 | 3.895499 | 20.411681 | 20.322013 | 54.251261 |
+| 9 | 127 | 45 | 0 | 28000 | 0 | warm from 1e-8 row, sparsity 0 | 3.895499 | 20.322013 | 20.321934 | 54.254390 |
 | 9 | 127 | 45 | 0 | 12000 | 0 | warm from 3e-6 row, joint offsets, sparsity 1e-6 | 3.895500 | 25.121324 | 25.157698 | 50.653603 |
 | 9 | 127 | 45 | 1 | 2500 | 600 | spectral | 3.895500 | 1336.589647 | 49.377079 | 95.628102 |
 | 9 | 127 | 50 | 2 | 11000 | 600 | spectral, sparsity 5e-6 | 2.296247 | 1501.511761 | 29.913901 | 52.454551 |
@@ -25,8 +26,16 @@ float64 and do not include angular quantization.
 | 10 | 127 | 45 | 0 | 10000 | 0 | expanded 1e-6 apex row, sparsity 7e-7 | 2.296247 | 22.782202 | 21.809833 | 52.074223 |
 | 10 | 127 | 45 | 0 | 14000 | 0 | warm from preceding row, sparsity 2e-7 | 2.296247 | 21.809833 | 20.811530 | 53.119873 |
 | 10 | 160 | 45 | 0 | 14000 | 0 | expanded 10000-step 10-block row, sparsity 2e-7 | 2.296247 | 21.809833 | 16.226074 | 52.753788 |
+| 9 | 160 | 45 | 0 | 14000 | 0 | appended zero-weight leaves to the `1e-8` apex row, sparsity 2e-7 | 3.895499 | 20.322013 | 15.656340 | 54.505620 |
+| 10 | 127 | 45 | 0 | 22000 | 0 | warm from 20.811530 mHa row, sparsity 2e-8 | 2.296247 | 20.811530 | 20.236096 | 54.860613 |
+| 9 | 127 | 45 | 0 | 16000 | 1400 | warm from unpenalized apex row, sparsity 1e-8 | 3.895499 | 20.321934 | 20.310078 | 54.285953 |
+| 10 | 127 | 45 | 0 | 16000 | 1400 | warm from 22000-step row, sparsity 1e-8 | 2.296247 | 20.236096 | 20.212753 | 54.881251 |
+| 10 | 127 | 40 | 0 | 14000 | 0 | truncated ensemble rank, sparsity 2e-7 | 4.125368 | 79.713194 | 23.668593 | 58.312150 |
+| 10 | 160 | 40 | 0 | 14000 | 0 | truncated ensemble rank, sparsity 2e-7 | 4.125368 | 74.297854 | 17.877466 | 57.130352 |
+| 10 | 160 | 36 | 0 | 14000 | 0 | truncated ensemble rank, sparsity 2e-7 | 6.675631 | 128.547004 | 21.659646 | 58.475921 |
 | 12 | 160 | 45 | 0 | 3000 | 0 | spectral | 0.864122 | 1103.973210 | 37.484177 | 97.363515 |
 | 12 | 160 | 45 | 0 | 10000 | 0 | expanded 1e-6 apex row, sparsity 7e-7 | 0.864122 | 22.782202 | 17.680975 | 52.251019 |
+| 12 | 160 | 45 | 0 | 14000 | 0 | warm from preceding row, sparsity 1e-7 | 0.864121 | 17.680975 | 15.844658 | 53.025561 |
 | 16 | 200 | 45 | 0 | 3500 | 500 | spectral | 0.327567 | 797.910616 | 23.720532 | 97.103003 |
 | 16 | 200 | 45 | 0 | 2500 | 0 | warm from 3500-step row | 0.327567 | 23.720532 | 18.820176 | 96.373347 |
 | 16 | 200 | 45 | 0 | not retained | 0 | warm from gauge-polished archive, sparsity 3e-6 | 0.327566 | 19.061637 | 18.333314 | 53.914861 |
@@ -366,6 +375,67 @@ The archive SHA-256 is
 `b0e6e6baf1dadc821f58aa764c80cfe125505959bf228c240afd17afa092c4d5`;
 the verifier digest is
 `25fb904d4da557ba2a07d927fa3a552da2c43e92d60cf757fc626438632e4f10`.
+
+### PR #7 grid and eight-bit experiments
+
+PR #7's ANGLE compiler was used from a detached worktree at `f5af26c`;
+neither the fit branch's compiler nor PR #7's files were changed. The
+baseline was reproduced at PR #7 revision `4c7de86` with its low-bit
+planting CLI, `--brot 14 --batch-size 3 --max-error-2 0.0198`, starting
+from the checked-in `(10,160,45)` table.
+
+| Shape | brot | J | Leaf low-bit columns zeroed | Continuous error₂ (mHa) | Word/verifier error₂ (mHa) | Slack (mHa) | E_gap (Ha) | Gap margin (Ha) | λ_eff | Cost |
+|:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|:--|
+| (10,160,45), PR #7 reproduction | 14 | 3 | 133 | 16.226074 | 19.795663 | 0.204337 | 4.115976 | 0.201078 | 52.893330 | 1,646,600,665.5560086 (verified) |
+| (10,160,45), fixed PR #7 grid | 14 | — | 133 | — | 19.600366 | 0.399634 | 5.541498 | 1.626600 | 59.062032 | — (word screen only) |
+| (10,160,45), one extra bit per leaf column | 14 | — | 208 | — | 23.566300 | -3.566300 | 5.862837 | 1.947939 | 60.915116 | Failed word accuracy |
+| (10,160,45), STE and fixed-word refit | 8 | — | — | 16.979466 | 166.383411 | -146.383411 | 5.291959 | 1.377061 | 71.224288 | Failed word accuracy |
+| (12,160,45), STE and fixed-word refit | 8 | — | — | 16.689407 | 165.851934 | -145.851934 | 5.310232 | 1.395334 | 71.821594 | Failed word accuracy |
+
+The grid refits held the leaf words fixed, refitted weights and offsets
+for 700 iterations with a 19.3 mHa error target, then polished offsets
+and applied 24 LCU gauge sweeps. The same grid improved error₂ by
+0.195297 mHa but raised λ_eff; an extra bit on every column was too
+coarse. The 8-bit runs used the balanced tree, seed 0, sparsity `2e-7`,
+250 L-BFGS iterations and 4,200 STE steps, warm-starting from the
+16.226074 and 15.844658 mHa continuous rows, respectively.
+
+### Verified wider nine-block and lower-C tables with PR #7
+
+The `(9,160,45)` and `(10,160,40)` CUDA fits reached 15.656340
+and 17.877466 mHa continuous error₂, respectively. We rounded each fit
+on the balanced tree, recomputed the one-body eigenvectors, applied
+12 LCU gauge sweeps, then used PR #7's sign gauge and low-bit planting
+at `f5af26c` with `--batch-size 3 --max-error-2 0.01995`.
+The archived `U` and both zero masks were regenerated from the
+final words, and these exact archives passed the official verifier.
+
+| Shape | brot | Rows | Leaf low-bit columns zeroed | Error₂ (mHa) | Slack (mHa) | E_gap (Ha) | Gap margin (Ha) | λ_eff | Toffolis | Qubits | Verified cost |
+|:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| (9,160,45) | 13 | 1516 | 48 | 19.837595 | 0.162405 | 4.103170 | 0.188272 | 52.904216 | 38533 | 731 | **1,490,186,009.6888745** |
+| (9,160,45) | 14 | 1516 | 140 | 19.873773 | 0.126227 | 4.122168 | 0.207270 | 53.027293 | 39123 | 734 | 1,522,746,706.7910485 |
+| (10,160,40) | 13 | 1676 | 18 | 19.926576 | 0.073424 | 4.105484 | 0.190586 | 51.749462 | 41977 | 731 | 1,587,941,931.3307283 |
+| (10,160,40) | 14 | 1676 | 98 | 19.949464 | 0.050536 | 4.094460 | 0.179562 | 51.679501 | 42963 | 734 | 1,629,704,893.6668227 |
+
+Rebuild with PR #7 at `f5af26c` using the final words as stored; do
+not reapply the plant or sign gauge. From that checkout, with
+`FIT_REPO` pointing to the fit checkout:
+
+```bash
+mkdir -p run/dfthcsos
+cp "$FIT_REPO/results/dfthcsos_r9_b160_c45_b13_pr7_submission.npz" run/dfthcsos/submission.npz
+python -m vqcc.dfthcsos_circuits run/dfthcsos/submission.npz run/dfthcsos \
+  --brot 13 --batch-size 3
+PYTHONPATH="$FIT_REPO/data/verifiers" python -m vqcc.verify_all run \
+  --verifiers "$FIT_REPO/data/verifiers" --tasks dfthcsos
+```
+
+For the other rows, substitute the matching shape and brot in the
+archive name and command. The best archive SHA-256 is
+`e325ee66c235b26241dd6c7eed1d9f0e0a0c8b710e492433cd052bfa9f02a77b`;
+the verifier digest is
+`56ad25414d167acf0a284307dccbdb28909514072da30c841314fc26710c1f73`
+(97,024 shots).
 
 ### Seven-bit fitting experiment
 
