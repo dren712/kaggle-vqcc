@@ -198,11 +198,328 @@ def _compile_delta(delta, brot, block_size):
     return builder.finish_circuit()
 
 
-def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None):
+def _set_bits(bits):
+    while bits:
+        lowest = bits & -bits
+        yield lowest.bit_length() - 1
+        bits ^= lowest
+
+
+def _bit_rows(matrix):
+    return [int.from_bytes(row.tobytes(), "little")
+            for row in np.packbits(matrix, axis=1, bitorder="little")]
+
+
+def _rank_terms(rows):
+    rows = rows.copy()
+    for i, q in enumerate(rows):
+        if not q:
+            continue
+        pivot = q & -q
+        p = 0
+        for j in range(i, len(rows)):
+            if rows[j] & pivot:
+                rows[j] ^= q
+                p |= 1 << j
+        yield p, q
+
+
+def _shared_products(mixed):
+    """Compare rank elimination with Four Russians blocks in both orientations."""
+    def accumulate(matrices, block=0, transpose=False):
+        products = {}
+        for m, rows in enumerate(matrices):
+            def add(p, q):
+                key = (q, p) if transpose else (p, q)
+                products[key] = products.get(key, 0) ^ (1 << m)
+
+            if not block:
+                for p, q in _rank_terms(rows):
+                    add(p, q)
+            else:
+                width = max(rows, default=0).bit_length()
+                for start in range(0, width, block):
+                    groups = {}
+                    for row, value in enumerate(rows):
+                        pattern = (value >> start) & ((1 << block) - 1)
+                        if pattern:
+                            groups[pattern] = groups.get(pattern, 0) | (1 << row)
+                    for pattern, p in groups.items():
+                        add(p, pattern << start)
+        return {product: outputs for product, outputs in products.items() if outputs}
+
+    best = None
+    for transpose in (False, True):
+        matrices = [_bit_rows(m.T if transpose else m) for m in mixed]
+        for block in range(6):
+            products = accumulate(matrices, block, transpose)
+            if best is None or len(products) < len(best):
+                best = products
+        slices = mixed.transpose(2, 0, 1) if transpose else mixed.transpose(1, 0, 2)
+        products = {}
+        for i, matrix in enumerate(slices):
+            for fanout, parity in _rank_terms(_bit_rows(matrix)):
+                key = (parity, 1 << i) if transpose else (1 << i, parity)
+                products[key] = fanout
+        if len(products) < len(best):
+            best = products
+    return best
+
+
+def _compile_bilinear(delta, brot):
+    addresses, batch_size = delta.shape
+    address_bits = (addresses - 1).bit_length()
+    low_bits = address_bits // 2
+    low_count = 1 << low_bits
+    high_count = (addresses + low_count - 1) // low_count
+    word_bits = brot * batch_size
+    basis_width = low_count + high_count - 2 - address_bits
+    if address_bits + word_bits + basis_width + 3 > MAX_QUBITS:
+        raise ValueError("bilinear basis and scratch exceed the 128-qubit budget")
+
+    padded = np.zeros((high_count * low_count, batch_size), dtype=np.uint64)
+    padded[:addresses] = delta
+    coeff = ((padded[:, :, None] >> np.arange(brot, dtype=np.uint64)) & 1).astype(np.uint8)
+    coeff = coeff.reshape(high_count, low_count, word_bits)
+    # Boolean Möbius transform on each side; the truncated high range is
+    # closed under submasks, so no unused high-address monomials are needed.
+    for axis, count in ((0, high_count), (1, low_count)):
+        view = coeff.swapaxes(0, axis)
+        addresses_axis = np.arange(count)
+        for bit in range((count - 1).bit_length()):
+            mask = 1 << bit
+            upper = addresses_axis[(addresses_axis & mask) != 0]
+            view[upper] ^= view[upper ^ mask]
+    products = _shared_products(coeff[1:, 1:, :].transpose(2, 0, 1))
+
+    builder = km.CircuitBuilder()
+    selection = list(builder.create_quantum_register(address_bits, "selection"))
+    output = [q for j in range(batch_size)
+              for q in builder.create_quantum_register(brot, f"word_{j}")]
+    work = iter(builder.alloc_qubits(basis_width + 3))
+    computed = []
+
+    def basis(inputs, count):
+        wires = [True]
+        for m in range(1, count):
+            bit = m & -m
+            wire = inputs[bit.bit_length() - 1]
+            if m != bit:
+                parent, wire, target = wires[m ^ bit], wire, next(work)
+                builder.init_and(parent, wire, target)
+                computed.append((parent, wire, target))
+                wire = target
+            wires.append(wire)
+        return wires
+
+    low = basis(selection[:low_bits], low_count)
+    high = basis(selection[low_bits:], high_count)
+    high_tmp, low_tmp, shared = work
+    for m, target in enumerate(output):
+        for h in np.flatnonzero(coeff[:, 0, m]):
+            builder.cx(high[h], target)
+        for l in np.flatnonzero(coeff[0, 1:, m]):
+            builder.cx(low[l + 1], target)
+
+    def parity(bits, wires, tmp):
+        controls = [wires[i + 1] for i in _set_bits(bits)]
+        if len(controls) == 1:
+            return controls[0], ()
+        for q in controls:
+            builder.cx(q, tmp)
+        return tmp, controls
+
+    for (p, q), fanout in products.items():
+        a, undo_a = parity(p, high, high_tmp)
+        b, undo_b = parity(q, low, low_tmp)
+        targets = [output[m] for m in _set_bits(fanout)]
+        if len(targets) == 1:
+            builder.ccx(a, b, targets[0])
+        else:
+            builder.init_and(a, b, shared)
+            for t in targets:
+                builder.cx(shared, t)
+            builder.del_and(a, b, shared)
+        for wire in undo_b:
+            builder.cx(wire, low_tmp)
+        for wire in undo_a:
+            builder.cx(wire, high_tmp)
+    for parent, wire, target in reversed(computed):
+        builder.del_and(parent, wire, target)
+    return builder.finish_circuit()
+
+
+def _paired_passes(count, high_bits, budget):
+    """Choose between balanced low-first and contiguous high-first banks."""
+    def schedule(bits):
+        passes = []
+
+        def visit(rows, remaining, fixed):
+            size = len(rows)
+            if not size:
+                return True
+            workspace = size - 1
+            workspace += len(fixed) - 1 if fixed else -(size - 1).bit_length()
+            if workspace <= budget:
+                passes.append((rows, sorted(remaining), fixed, workspace))
+                return True
+            if not remaining:
+                return False
+            bit, *rest = remaining
+            upper = (rows & (1 << bit)) != 0
+            return (visit(rows[~upper], rest, fixed + [(bit, False)])
+                    and visit(rows[upper], rest, fixed + [(bit, True)]))
+
+        if visit(np.arange(count), bits, []):
+            return passes
+        return None
+
+    bits = list(range(high_bits))
+    candidates = [p for order in (bits, bits[::-1]) if (p := schedule(order)) is not None]
+    return min(candidates, key=lambda p: (len(p), sum(bank[3] for bank in p)), default=None)
+
+
+def _paired_plan(addresses, word_bits, low_bits):
+    address_bits = (addresses - 1).bit_length()
+    low_bits = min(low_bits, address_bits)
+    low_count = 1 << low_bits
+    high_count = (addresses + low_count - 1) // low_count
+    low_workspace = low_count - 1 - low_bits
+    budget = MAX_QUBITS - address_bits - word_bits - low_workspace - 2
+    passes = _paired_passes(high_count, address_bits - low_bits, budget) if budget >= 0 else None
+    return (low_bits, passes) if passes is not None else None
+
+
+def _compile_paired(delta, brot, plan):
+    addresses, batch_size = delta.shape
+    address_bits = (addresses - 1).bit_length()
+    low_bits, passes = plan
+    low_count = 1 << low_bits
+    high_count = (addresses + low_count - 1) // low_count
+    word_bits = batch_size * brot
+    low_workspace = low_count - 1 - low_bits
+
+    padded = np.zeros((high_count * low_count, batch_size), dtype=np.uint64)
+    padded[:addresses] = delta
+    coeff = ((padded[:, :, None] >> np.arange(brot, dtype=np.uint64)) & 1).astype(np.uint8)
+    coeff = coeff.reshape(high_count, low_count, word_bits)
+    low_addresses = np.arange(low_count)
+    for bit in range(low_bits):
+        mask = 1 << bit
+        upper = low_addresses[(low_addresses & mask) != 0]
+        coeff[:, upper] ^= coeff[:, upper ^ mask]
+
+    builder = km.CircuitBuilder()
+    selection = list(builder.create_quantum_register(address_bits, "selection"))
+    output = [q for j in range(batch_size)
+              for q in builder.create_quantum_register(brot, f"word_{j}")]
+    work = list(builder.alloc_qubits(low_workspace + 2 + max(p[3] for p in passes)))
+    tmp_a, tmp_b = work[low_workspace:low_workspace + 2]
+    high_selection = selection[low_bits:]
+
+    def and_wire(a, b, pool, computed):
+        target = next(pool)
+        builder.init_and(a, b, target)
+        computed.append((a, b, target))
+        return target
+
+    def monomials(inputs, size, prefix, pool, computed):
+        wires = [prefix]
+        for m in range(1, size):
+            bit = m & -m
+            q = inputs[bit.bit_length() - 1]
+            parent = wires[m ^ bit]
+            wires.append(q if parent is True else and_wire(parent, q, pool, computed))
+        return wires
+
+    def cleanup(computed):
+        for a, b, t in reversed(computed):
+            builder.del_and(a, b, t)
+
+    low_computed = []
+    low = monomials(selection[:low_bits], low_count, True, iter(work[:low_workspace]), low_computed)
+    for rows, free_bits, fixed_bits, _ in passes:
+        pool = iter(work[low_workspace + 2:])
+        prefix = True
+        negated = []
+        computed = []
+        for bit, positive in fixed_bits:
+            q = high_selection[bit]
+            if not positive:
+                builder.x(q)
+                negated.append(q)
+            prefix = q if prefix is True else and_wire(prefix, q, pool, computed)
+        size = len(rows)
+        high = monomials([high_selection[bit] for bit in free_bits], size, prefix, pool, computed)
+        submasks = [sum(1 << j for j in range(i + 1) if j & i == j) for i in range(size)]
+
+        def high_wires(truth):
+            return [q for mask, q in zip(submasks, high) if (mask & truth).bit_count() & 1]
+
+        table = coeff[rows].transpose(2, 1, 0)
+        jobs = {}
+        for m, values in enumerate(table):
+            pure_high, *cross = _bit_rows(values)
+            terms = [(truth, j) for j, truth in enumerate(cross, 1) if truth]
+            for k in range(0, len(terms) - 1, 2):
+                (p, j), (q, l) = terms[k:k + 2]
+                # Cancel the two same-side products of (p XOR L_l)(q XOR L_j).
+                pure_high ^= p & q
+                builder.cx(low[j | l], output[m])
+                key = tuple(sorted(((p, l), (q, j))))
+                jobs[key] = jobs.get(key, 0) ^ (1 << m)
+            if len(terms) & 1:
+                key = (terms[-1],)
+                jobs[key] = jobs.get(key, 0) ^ (1 << m)
+            for q in high_wires(pure_high):
+                builder.cx(q, output[m])
+
+        for key, fanout in jobs.items():
+            if not fanout:
+                continue
+            p, j = key[0]
+            a_wires = high_wires(p)
+            if len(key) == 2:
+                q, l = key[1]
+                a_wires.append(low[j])
+                b_wires = high_wires(q) + [low[l]]
+            else:
+                b_wires = [low[j]]
+            a = a_wires[0] if len(a_wires) == 1 else tmp_a
+            b = b_wires[0] if len(b_wires) == 1 else tmp_b
+            if a is tmp_a:
+                for q in a_wires:
+                    builder.cx(q, a)
+            if b is tmp_b:
+                for q in b_wires:
+                    builder.cx(q, b)
+            target, *copies = [output[m] for m in _set_bits(fanout)]
+            # Conjugating the product with CNOTs spreads only its XOR delta.
+            for q in copies:
+                builder.cx(target, q)
+            builder.ccx(a, b, target)
+            for q in copies:
+                builder.cx(target, q)
+            if b is tmp_b:
+                for q in b_wires:
+                    builder.cx(q, b)
+            if a is tmp_a:
+                for q in a_wires:
+                    builder.cx(q, a)
+        cleanup(computed)
+        for q in reversed(negated):
+            builder.x(q)
+    cleanup(low_computed)
+    return builder.finish_circuit()
+
+
+def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None, method=None,
+                         low_bits=None):
     """Return the padded XOR-delta circuit family for an integer angle table.
 
-    The default block size is the largest fitting power of two. Pass a smaller
-    block_size explicitly to trade unary lookup work against routing work.
+    By default, prefer the 3-bit paired compiler and fall back to QROAM if
+    its bank does not fit. An explicit block_size selects QROAM. The paired
+    method accepts low_bits=2 or 3.
     """
     words = np.asarray(angle_words)
     brot, batch_size = index(brot), index(batch_size)
@@ -215,25 +532,45 @@ def build_angle_k_family(angle_words, brot, batch_size, *, block_size=None):
         raise ValueError("brot must be in [1, 63] and batch_size must be positive")
     if int(words.min()) < 0 or int(words.max()) >= 1 << brot:
         raise ValueError("angle_words contains values outside the brot-bit range")
-    size = _block_size((addresses - 1).bit_length(), brot * batch_size, block_size)
+    automatic = method is None and block_size is None and low_bits is None
+    if method is None:
+        method = "qroam" if block_size is not None else "paired"
+    if method not in ("qroam", "bilinear", "paired") or (method != "qroam" and block_size is not None):
+        raise ValueError("use method='qroam', 'bilinear' or 'paired'; block_size is QROAM-only")
+    if low_bits is not None and (method != "paired" or index(low_bits) not in (2, 3)):
+        raise ValueError("low_bits must be 2 or 3 and is paired-only")
+    if method == "paired":
+        split = 3 if low_bits is None else index(low_bits)
+        plan = _paired_plan(addresses, brot * batch_size, split)
+        if plan is None:
+            if not automatic:
+                raise ValueError("paired address basis and scratch exceed the 128-qubit budget")
+            method = "qroam"
+    if method == "qroam":
+        size = _block_size((addresses - 1).bit_length(), brot * batch_size, block_size)
     batches = (num_angles + batch_size - 1) // batch_size
     padded = np.zeros((addresses, batches * batch_size), dtype=words.dtype)
     padded[:, :num_angles] = words
     tables = padded.reshape(addresses, batches, batch_size).transpose(1, 0, 2)
-    return tuple(
-        _compile_delta(table if k == 0 else table ^ tables[k - 1], brot, size)
-        for k, table in enumerate(tables)
-    )
+    deltas = (table if k == 0 else table ^ tables[k - 1] for k, table in enumerate(tables))
+    if method == "bilinear":
+        return tuple(_compile_bilinear(delta, brot) for delta in deltas)
+    if method == "paired":
+        return tuple(_compile_paired(delta, brot, plan) for delta in deltas)
+    return tuple(_compile_delta(delta, brot, size) for delta in deltas)
 
 
-def write_angle_k_family(angle_words, brot, batch_size, directory, *, block_size=None):
+def write_angle_k_family(angle_words, brot, batch_size, directory, *, block_size=None, method=None,
+                         low_bits=None):
     """Write the compiled .kmb family without overwriting existing ANGLE files."""
     directory = Path(directory)
     if directory.exists():
         for path in directory.iterdir():
             if re.fullmatch(r"angle_k_\d+\.km[bx]", path.name):
                 raise FileExistsError(f"ANGLE file already exists: {path}")
-    circuits = build_angle_k_family(angle_words, brot, batch_size, block_size=block_size)
+    circuits = build_angle_k_family(
+        angle_words, brot, batch_size, block_size=block_size, method=method, low_bits=low_bits
+    )
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
     for k, circuit in enumerate(circuits):
@@ -250,13 +587,17 @@ def main():
     parser.add_argument("--brot", type=int, required=True)
     parser.add_argument("--batch-size", type=int, required=True)
     parser.add_argument("--block-size", type=int)
+    parser.add_argument("--method", choices=("qroam", "bilinear", "paired"),
+                        help="default: paired, with QROAM fallback when the bank does not fit")
+    parser.add_argument("--low-bits", type=int, choices=(2, 3))
     args = parser.parse_args()
     words = np.load(args.input, allow_pickle=False)
     if isinstance(words, np.lib.npyio.NpzFile):
         with words as archive:
             words = archive["angle_words"]
     paths = write_angle_k_family(
-        words, args.brot, args.batch_size, args.directory, block_size=args.block_size
+        words, args.brot, args.batch_size, args.directory, block_size=args.block_size,
+        method=args.method, low_bits=args.low_bits,
     )
     print(f"wrote {len(paths)} ANGLE circuits to {args.directory}")
 

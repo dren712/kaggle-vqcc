@@ -2,14 +2,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import kickmix as km
 import numpy as np
 
-from vqcc.dfthcsos_circuits import build_angle_k_family, write_angle_k_family
+from vqcc.dfthcsos_circuits import _paired_plan, build_angle_k_family, write_angle_k_family
 
 try:
     from data.verifiers.dfthcsos.scoreinfra.circuits import (
         load_circuits,
         recover_words_from_circuits,
+        register_layout,
     )
 except ModuleNotFoundError as exc:
     if exc.name not in {"data", "data.verifiers", "data.verifiers.dfthcsos",
@@ -39,7 +41,7 @@ class AngleCompilerTests(unittest.TestCase):
 
     def test_auto_uses_largest_fitting_block(self):
         words = np.arange(9, dtype=np.int64)[:, None] ^ np.array([[1, 2, 4, 8, 16]])
-        (circuit,) = build_angle_k_family(words, 7, 5)
+        (circuit,) = build_angle_k_family(words, 7, 5, method="qroam")
         (explicit,) = build_angle_k_family(words, 7, 5, block_size=2)
         self.assertEqual(str(circuit), str(explicit))
         with self.assertRaisesRegex(ValueError, "128-qubit"):
@@ -72,3 +74,83 @@ class AngleCompilerTests(unittest.TestCase):
                 write_angle_k_family([[0], [1]], 63, 3, out)
             finally:
                 self.assertFalse(out.exists())
+
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_bilinear_round_trip_and_arbitrary_initial_words(self):
+        addresses = np.arange(7)
+        products = (addresses & 1) & ((addresses >> 2) & 1)
+        words = np.stack([3 * products, 2 + products, addresses % 4], axis=1)
+        circuits = build_angle_k_family(words, 2, 2, method="bilinear")
+        recovered, _, _ = recover_words_from_circuits(
+            circuits, num_vectors=7, num_angles=3, seed=42
+        )
+        np.testing.assert_array_equal(recovered, words)
+        circuit = circuits[0]
+        layout = register_layout([circuit])
+        self.assertIn("HMR ", str(circuit))
+        # Exercise every initial 4-bit word state on every address.
+        address = np.tile(addresses, 16)
+        initial = np.repeat(np.arange(16), 7)
+        selection = ((address >> np.arange(3)[:, None]) & 1).astype(bool)
+        sim = km.Simulator(batch_size=len(address), seed=11, debug_print=False)
+        sim.use_same_registers_as(circuit)
+        sim.write_across_shots(layout.selection, selection)
+        for j, register in enumerate(layout.words):
+            sim.write_across_shots(register, ((initial >> (2*j + np.arange(2)[:, None])) & 1).astype(bool))
+        sim.do(circuit)
+        for j, register in enumerate(layout.words):
+            actual = np.array([1, 2]) @ sim.read_across_shots(register).astype(int)
+            np.testing.assert_array_equal(actual, ((initial >> (2*j)) & 3) ^ words[address, j])
+        np.testing.assert_array_equal(sim.read_across_shots(layout.selection), selection)
+        self.assertFalse(np.any(sim.read_phase_flipped_across_shots()))
+        scratch = km.array([km.q(i) for i in range(7, circuit.num_qubits)])
+        self.assertFalse(np.any(sim.read_across_shots(scratch)))
+
+    def test_bilinear_zero_table_and_invalid_options(self):
+        (circuit,) = build_angle_k_family(np.zeros((2, 1), int), 1, 1, method="bilinear")
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 0)
+        with self.assertRaisesRegex(ValueError, "128-qubit"):
+            build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="bilinear")
+        with self.assertRaisesRegex(ValueError, "QROAM-only"):
+            build_angle_k_family([[0], [1]], 1, 1, method="bilinear", block_size=2)
+
+    @unittest.skipUnless(recover_words_from_circuits, "requires the competition verifier")
+    def test_paired_round_trip_with_workspace_bounded_passes(self):
+        words = np.random.default_rng(7).integers(0, 16, size=(41, 29))
+        for split in (2, 3):
+            with self.subTest(split=split), TemporaryDirectory() as directory:
+                write_angle_k_family(words, 4, 28, directory, method="paired", low_bits=split)
+                circuits = load_circuits(directory)
+                self.assertLessEqual(max(c.num_qubits for c in circuits), 128)
+                actual, _, _ = recover_words_from_circuits(
+                    circuits, num_vectors=41, num_angles=29, seed=33
+                )
+                np.testing.assert_array_equal(actual, words)
+
+    def test_paired_rejects_invalid_split_and_width(self):
+        with self.assertRaisesRegex(ValueError, "low_bits must be 2 or 3"):
+            build_angle_k_family([[0], [1]], 1, 1, method="paired", low_bits=4)
+        with self.assertRaisesRegex(ValueError, "128-qubit"):
+            build_angle_k_family(np.zeros((9, 2), int), 63, 2, method="paired")
+
+    def test_paired_zero_table_has_no_toffolis_without_a_high_register(self):
+        (circuit,) = build_angle_k_family(np.zeros((2, 1), int), 1, 1, method="paired")
+        self.assertEqual(circuit.operation_statistics().num_toffoli_like, 0)
+
+    def test_paired_plan_fits_two_apex_address_banks(self):
+        split, banks = _paired_plan(1219, 35, 3)
+        self.assertEqual(split, 3)
+        self.assertEqual([len(rows) for rows, _, _, _ in banks], [77, 76])
+        np.testing.assert_array_equal(banks[0][0], np.arange(0, 153, 2))
+        np.testing.assert_array_equal(banks[1][0], np.arange(1, 153, 2))
+        self.assertEqual([bank[3] for bank in banks], [76, 75])
+
+    def test_default_uses_paired_when_it_fits_and_qroam_when_it_does_not(self):
+        words = np.random.default_rng(6).integers(0, 128, size=(9, 5))
+        (default,) = build_angle_k_family(words, 7, 5)
+        (paired,) = build_angle_k_family(words, 7, 5, method="paired", low_bits=3)
+        self.assertEqual(str(default), str(paired))
+        words = np.array([[0, 0], [0, 1]])
+        (default,) = build_angle_k_family(words, 63, 2)
+        (qroam,) = build_angle_k_family(words, 63, 2, method="qroam")
+        self.assertEqual(str(default), str(qroam))
