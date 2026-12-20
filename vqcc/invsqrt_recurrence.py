@@ -607,7 +607,7 @@ def wrap_phase(tape, word, flags, angles):
     # The exponent is in [0,10], so c*d and a*b*d both vanish.
     a, b, c, d = flags
     p, r, s, q, high, last = [tape.alloc() for _ in range(6)]
-    threshold, target = tape.alloc(), tape.alloc()
+    target = tape.alloc()
     start = len(tape.gates)
     for left, right, out in ((a, b, p), (b, c, r), (p, c, s), (a, c, q)):
         tape.gate("AND", left, right, out)
@@ -620,29 +620,25 @@ def wrap_phase(tape, word, flags, angles):
         (a, b, c, d, p, q, r, s, high), (b, c, d, r, last), (p, c, d, s),
         (c, d), (d, q, r, s), (d, r), (d, s), (d,), (high,), (last,),
     )
-    for i, controls in enumerate(predicates):
-        control = controls[0] if len(controls) == 1 else threshold
-        if control == threshold:
-            for signal in controls:
-                xor(tape, signal, threshold)
+    for i, (control, *signals) in enumerate(predicates):
+        for signal in signals:
+            xor(tape, signal, control)
         if angles[i] == 1 << 63:
             tape.gate("CZ", control, word[i])
         else:
             tape.gate("AND", control, word[i], target)
             tape.gate("ZP", target, angles[i])
             tape.gate("DROP", control, word[i], target)
-        if control == threshold:
-            for signal in controls:
-                xor(tape, signal, threshold)
+        for signal in signals:
+            xor(tape, signal, control)
     tape.undo(products)
     tape.free(target)
-    tape.free(threshold)
 
 
 def arithmetic():
     tape = Tape(22, 40)
     flags, root, digits = reciprocal_coordinates(tape, list(range(tape.width)), clear_remainder=True)
-    tape.budget = 50
+    tape.budget = 49
     numerator = higher_order(tape, digits)
     word = main_division(tape, numerator, root)
     return tape, word, flags

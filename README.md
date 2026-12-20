@@ -67,10 +67,10 @@ python -m unittest vqcc.test_invsqrt_recurrence -v
 ```
 
 The official verifier returned **PASS** on **200,540,928 shots**: score
-**134,259.5064388944**, **50 qubits**, **2,451 Toffolis**, and **33 rotations**.
-That is **2.233485×** the public target of 60,112.10585. Two independent
+**132,799.3163101165**, **49 qubits**, **2,476 Toffolis**, and **33 rotations**.
+That is **2.209194×** the public target of 60,112.10585. Two independent
 generations were byte-identical (SHA-256
-`092038cf443cc832d81d0f09a01d84de024d27a6f214ba41d9e4a8590d02cca5`).
+`8a26036ebd36db6b5de7bc6573ab19d03296665ad5caf0b93472bd11b3204226`).
 
 Toffoli counts include uncomputation; each peak counts live lanes in that
 stage, including values held from earlier stages.
@@ -78,15 +78,15 @@ stage, including values held from earlier stages.
 | Stage | Toffolis before → after | Peak live qubits before → after |
 |---|---:|---:|
 | Normalize, centered root, two corrective divisions | 738 → 738 | 40 → 40 |
-| Higher-order correction | 1,128 → 1,090 | 52 → 50 |
+| Higher-order correction | 1,128 → 1,115 | 52 → 49 |
 | Final reciprocal division | 400 → 400 | 49 → 49 |
-| Phase route, kickback, and inverse route | 223 → 223 | 50 → 50 |
-| **Total / peak** | **2,489 → 2,451** | **52 → 50** |
+| Phase route, kickback, and inverse route | 223 → 223 | 50 → 49 |
+| **Total / peak** | **2,489 → 2,476** | **52 → 49** |
 
 The final divider no longer stores the known-zero first remainder sign and
-holds 41 live lanes at exit, down from 42. The correction and phase stages
-now share the overall peak. The phase stage shares products across wrap thresholds
-but retains the four exponent-controlled cyclic rotations; it does not use
+holds 41 live lanes at exit, down from 42. The phase stage computes each
+wrap threshold in an existing control wire, then restores the control. It
+retains the four exponent-controlled cyclic rotations; it does not use
 the published seven-predicate inverse-shift network.
 
 ## Score
